@@ -359,6 +359,7 @@ struct CloneInput {
     bool dpadRight = false;
     bool dpadUp = false;           // at a car trunk: previous / next kind of gun
     bool dpadDown = false;
+    bool xHeld = false;            // X / Square held (controllers only): the weapon wheel at the wheel of a car
     int manualSwitchDir = 0;
     bool accel = false;
     bool reverse = false;
@@ -372,6 +373,7 @@ void reserve_menu_buttons(CloneInput& in) {
     in.sprint = in.handbrake = in.interactPressed = in.weaponCyclePressed = false;
     in.l1Held = in.r1Held = false;
     in.crouchPressed = in.freeAimPressed = in.hornHeld = false;
+    in.xHeld = false;
 }
 
 // Stick clicks act on release, and not at all when both were held together (L3+R3 opens the menu).
@@ -452,6 +454,16 @@ struct PendingShot {
     std::uint64_t sinceMs = 0;   // pulled at; kept when the next pull overlaps before it is booked
 };
 
+// How fast a clone's car goes along its nose (from v2.1.0).
+struct DriverSpeed {
+    float forward = 0.0f;
+    Vec3 position{};
+    std::uint64_t positionMs = 0;
+    std::uint64_t stillSinceMs = 0;
+
+    float sample(Vec3 nose, std::optional<Vec3> velocity, std::optional<Vec3> coords, std::uint64_t now);
+};
+
 struct CloneSlot {
     Ref actor{};
     std::size_t slotId = 0;
@@ -511,9 +523,8 @@ struct CloneSlot {
     std::uint64_t stopDecelUntilMs = 0;
     int lastDriveAction = -1;
     float currentSteerBias = 0.0f;
-    float lastFwdSpeed = 0.0f;
-    Vec3 lastVehPos{};
-    std::uint64_t lastVehPosMs = 0;
+    DriverSpeed driveSpeed{};          // forward speed of the car this clone drives
+    Ref driveTaskVehicle{};            // the car the drive task was last given for
     std::uint64_t deadSinceMs = 0;
     std::uint64_t nextReviveAttemptMs = 0;
     Ref seatSoonVeh{};                 // put in this seat once the cancelled way in is really over
@@ -553,6 +564,9 @@ struct CloneSlot {
     StickPick stickPick;
     std::uint64_t equipFixMs = 0;        // in hand is not what was chosen, since when and how often put right
     int equipFixes = 0;
+    bool l1Tap = false;        // L1 tapped with a gun on offer: take it (handled with the other pickups)
+    bool droppedGuns = false;  // let go of a gun on purpose: an empty inventory is not refilled
+    struct { std::uint32_t weapon = 0; std::uint64_t atMs = 0; } dropCheck;   // was the gun really let go of?
     bool breakFreeHint = false;
     int shotsSinceReload = 0;
     int reloadCapacity = 0;
@@ -1034,6 +1048,7 @@ bool build_cam_basis_3d(Vec3 camPos, Vec3 lookTarget, Vec3& outFwd, Vec3& outRig
 constexpr auto kPublishCoopView = shvi::sdk::EngineHash("VI_COOP_SCENE_CAMERA");
 constexpr auto kPublishMovingCoopView = shvi::sdk::EngineHash("VI_COOP_SCENE_CAMERA_MOVING");
 constexpr auto kGetEntityVelocity = shvi::sdk::EngineHash("GET_ENTITY_VELOCITY");
+constexpr auto kGetEntitySpeedVector = shvi::sdk::EngineHash("GET_ENTITY_SPEED_VECTOR");
 constexpr auto kPhoneState = shvi::sdk::EngineHash("VI_COOP_PHONE_STATE");
 constexpr auto kPhoneOverlayMode = shvi::sdk::EngineHash("VI_COOP_PHONE_OVERLAY_MODE");
 
@@ -2614,6 +2629,7 @@ CloneInput read_device_input(InputDevice dev, const XInputState padStates[4], co
     clicks[dIdx].update(l3Down, r3Down, in.crouchPressed, in.freeAimPressed);
     if (l3Down && !clicks[dIdx].chord) in.hornHeld = true;
     in.jumpPressed        = jumpDown && !prevJump[dIdx];
+    in.xHeld              = dev != InputDevice::Keyboard && jumpDown;
     in.vehTogglePressed   = vehDown && !prevVehToggle[dIdx];
     in.weaponCyclePressed = wpnDown && !prevWeaponCycle[dIdx];
     if (dev == InputDevice::Keyboard) {
@@ -2693,6 +2709,23 @@ constexpr CloneLoadoutEntry kCloneLoadouts[] = {
     {0x859497C4u, 0xED6E6008u, "Machete (Melee)"},                 // LO_AG_TSS_MACHETE
 };
 
+coop_shortcuts::Buttons shortcut_buttons(std::uint16_t b) {
+    return {(b & kXInputLeftShoulder) != 0, (b & kXInputRightShoulder) != 0,
+            (b & kXInputLeftThumb) != 0, (b & kXInputRightThumb) != 0,
+            (b & kXInputDpadLeft) != 0, (b & kXInputDpadDown) != 0,
+            (b & kXInputDpadRight) != 0, (b & kXInputB) != 0, (b & kXInputA) != 0};
+}
+
+coop_shortcuts::Buttons shortcut_buttons(const JoyInfoEx& ji) {
+    const auto b = ji.dwButtons;
+    const auto pov = ji.dwPOV;
+    const bool povActive = pov != 0xFFFFu && pov != 65535u;
+    return {(b & (1u << 4)) != 0, (b & (1u << 5)) != 0,
+            (b & (1u << 10)) != 0, (b & (1u << 11)) != 0,
+            povActive && pov >= 22500 && pov <= 31500, povActive && pov >= 13500 && pov <= 22500,
+            povActive && pov >= 4500 && pov <= 13500, (b & (1u << 2)) != 0, (b & (1u << 1)) != 0};
+}
+
 struct GamepadMenuEvents {
     bool toggleMenu = false;
     bool up = false;
@@ -2721,7 +2754,7 @@ struct GamepadMenuPoller {
 
     GamepadMenuEvents poll(const XInputState padStates[4], const bool padConnected[4],
                            const WinMmPadInfo winmm[kMaxWinMmPads], std::uint64_t now,
-                           bool dpadOnlyNav = false) {
+                           bool dpadOnlyNav = false, coop_shortcuts::Menu shortcut = coop_shortcuts::Menu::RbLeft) {
         bool toggle = false, up = false, down = false, left = false, right = false, select = false, back = false;
         for (int s = 0; s < 4; ++s) {
             if (!padConnected[s]) continue;
@@ -2729,9 +2762,8 @@ struct GamepadMenuPoller {
             const std::uint16_t b = gp.wButtons;
             const float lx = normalize_stick(gp.sThumbLX, kXInputLeftDeadzone);
             const float ly = normalize_stick(gp.sThumbLY, kXInputLeftDeadzone);
-            // Open/close Co-op menu with RB+D-Pad Left or L3+R3 (never touches Share/Back/Map)
-            toggle |= (((b & kXInputRightShoulder) != 0) && ((b & kXInputDpadLeft) != 0)) ||
-                      (((b & kXInputLeftThumb) != 0) && ((b & kXInputRightThumb) != 0));
+            // Open/close the Co-op menu with the chosen shortcut (never touches Share/Back/Map)
+            toggle |= shortcut_buttons(b).menu(shortcut);
             up     |= ((b & kXInputDpadUp) != 0) || (!dpadOnlyNav && ly > 0.55f);
             down   |= ((b & kXInputDpadDown) != 0) || (!dpadOnlyNav && ly < -0.55f);
             left   |= ((b & kXInputDpadLeft) != 0) || ((b & kXInputLeftShoulder) != 0) || (!dpadOnlyNav && lx < -0.55f);
@@ -2752,8 +2784,7 @@ struct GamepadMenuPoller {
             const bool povDown  = povActive && (pov >= 13500 && pov <= 22500);
             const bool povLeft  = povActive && (pov >= 22500 && pov <= 31500);
             // DS4/DualSense: bit1=Cross, bit2=Circle, bit4=L1, bit5=R1, bit10=L3, bit11=R3
-            toggle |= (((b & (1u << 5)) != 0) && povLeft) ||
-                      (((b & (1u << 10)) != 0) && ((b & (1u << 11)) != 0));
+            toggle |= shortcut_buttons(ji).menu(shortcut);
             up     |= povUp || (!dpadOnlyNav && ly > 0.55f);
             down   |= povDown || (!dpadOnlyNav && ly < -0.55f);
             left   |= povLeft || ((b & (1u << 4)) != 0) || (!dpadOnlyNav && lx < -0.55f);
@@ -2834,7 +2865,42 @@ float vehicle_steer_bias(float steer, float speedMps = 0.0f) {
     return -std::copysign(kMaxSteerRad * curved * speedScale, steer);
 }
 
-float step_vehicle_steer(float currentBias, float targetBias, float dt) {
+// Letting go of the accelerator: from full or half throttle to cruise, or to nothing.
+bool driver_released_throttle(int previousAction, int action) {
+    return (previousAction == 34 && action == 9) ||
+           ((previousAction == 9 || previousAction == 34) && action == 0);
+}
+
+float DriverSpeed::sample(Vec3 nose, std::optional<Vec3> velocity, std::optional<Vec3> coords, std::uint64_t now) {
+    if (velocity) forward = velocity->x * nose.x + velocity->y * nose.y + velocity->z * nose.z;
+    if (!coords) {
+        stillSinceMs = 0;
+        return forward;
+    }
+    const auto elapsed = now - positionMs;
+    if (!velocity && positionMs) {
+        if (elapsed < 20) return forward;
+        const Vec3 delta{coords->x - position.x, coords->y - position.y, coords->z - position.z};
+        if (delta.x == 0.0f && delta.y == 0.0f && delta.z == 0.0f) {
+            // The script can sample the same physics frame more than once: only repeated still
+            // samples count as stopped (and allow reversing).
+            if (!stillSinceMs) stillSinceMs = now;
+            if (now - stillSinceMs < 120) return forward;
+            forward = 0.0f;
+        } else if (elapsed < 500) {
+            forward = (delta.x * nose.x + delta.y * nose.y + delta.z * nose.z) * (1000.0f / static_cast<float>(elapsed));
+        }
+    }
+    stillSinceMs = 0;
+    position = *coords;
+    positionMs = now;
+    return forward;
+}
+
+float step_vehicle_steer(float currentBias, float targetBias, float dt, bool releasedThrottle = false) {
+    // The steering native sets an absolute angle: do not carry a leftover turn into coasting
+    // with the stick centred (the car used to keep pulling to one side).
+    if (releasedThrottle && targetBias == 0.0f) return 0.0f;
     const bool returning = std::fabs(targetBias) < std::fabs(currentBias) ||
                            (targetBias * currentBias < 0.0f);
     const float rate = returning ? 9.0f : 2.6f;
@@ -3313,7 +3379,7 @@ void cycle_clone_weapon(CloneSlot& c, bool hasGiveCollection,
     }
 
     const std::uint32_t cur = clone_current_weapon(c.actor, hasGetCurWpn, hasHeldWpn);
-    if (owned.empty() && !is_firearm_weapon(cur)) {
+    if (owned.empty() && !is_firearm_weapon(cur) && !c.droppedGuns) {
         // The game takes a clone's guns when it dies; hand the loadout back.
         arm_clone(c, hasGiveCollection);
         c.weaponIdx = 0;
@@ -5140,6 +5206,28 @@ void find_trunk_guns(CloneSlot& c, Ref player, std::uint64_t now, const std::vec
     c.grabWeapon = c.trunkGuns[c.trunkPick];
 }
 
+// Where a player just let go of a gun. Nobody's walk-over pickup takes it there for a moment: it is
+// offered as a gun (tap L1) like any other on the ground.
+struct DropSpot { Vec3 at{}; std::uint64_t untilMs = 0; };
+DropSpot g_lastDrop;
+
+// SET_PED_DROPS_INVENTORY_WEAPON with the ammo as a number (the SDK types it as a bool). The gun
+// lands in front of the ped as a pickup with that many rounds and leaves the inventory.
+bool drop_inventory_weapon(Ref ped, std::uint32_t weapon, int ammo) {
+    static const bool has = shvi::api()->native_exists(shvi_engine_hash("SET_PED_DROPS_INVENTORY_WEAPON")) != 0;
+    if (!has || !valid(ped) || !weapon) return false;
+    using namespace shvi::nativedb::detail;
+    const shvi_api* a = shvi::api();
+    const Vec3 offset{0.0f, 0.6f, 0.0f};
+    a->native_init(shvi::sdk::EngineHash("SET_PED_DROPS_INVENTORY_WEAPON"));
+    p(a, ped.lo); p(a, ped.hi);
+    p(a, shvi::to_slot(weapon));
+    p(a, pack_xy(offset)); p(a, shvi::to_slot(offset.z));
+    p(a, shvi::to_slot(std::max(0, ammo)));
+    a->native_call();
+    return dispatched();
+}
+
 bool try_clone_ground_pickup(CloneSlot& c, Vec3 cpos, Ref player, Vec3 ppos,
                              std::vector<CloneSlot>& clones, bool shareWithTeam, std::uint64_t now,
                              bool hasPickupObjExist, bool hasIsAttached, bool hasDeleteObj,
@@ -5164,7 +5252,8 @@ bool try_clone_ground_pickup(CloneSlot& c, Vec3 cpos, Ref player, Vec3 ppos,
         if (dz > 1.8f) continue;
         const float dc = std::hypot(op.x - cpos.x, op.y - cpos.y);
         if (dc > bestDist) continue;
-        if (weapon_of_object(obj)) continue;   // guns are taken with B / Circle, for this player
+        if (weapon_of_object(obj)) continue;   // guns are taken with a tap on L1, for this player
+        if (now < g_lastDrop.untilMs && dist_sq(op, g_lastDrop.at) < 3.0f * 3.0f) continue;   // just dropped
         if (finite(ppos)) {
             const float dp = std::hypot(op.x - ppos.x, op.y - ppos.y);
             if (dp < 1.35f && dp < dc) continue; // Protagonist is already picking this up
@@ -6250,6 +6339,7 @@ void move_dead_clones(std::vector<CloneSlot>& clones, std::vector<CloneSlot>& co
         }
         it->deadSinceMs = now;
         it->nextReviveAttemptMs = 0;
+        it->droppedGuns = false;   // the game takes the rest anyway; the loadout comes back after
         corpses.push_back(std::move(*it));
         it = clones.erase(it);
     }
@@ -7351,8 +7441,12 @@ std::optional<int> choose_vehicle_seat(Ref vehicle, bool hasSeatFree,
 // jacking and seat changes can end it, never trigger another entry.
 constexpr std::uint64_t kPassengerFallbackDelayMs = 650;
 
-bool refresh_driver_idle(bool protectedDriver, int action, std::uint64_t last, std::uint64_t now) {
-    return protectedDriver && action == 0 && now - last >= 220;
+constexpr int kDriveTaskDurationMs = 1500;
+constexpr std::uint64_t kDriveTaskRefreshMs = 550;
+
+// Giving the drive task again replaces the old one: at once for new input, else before it runs out.
+bool refresh_driver_task(int previousAction, int action, std::uint64_t last, std::uint64_t now) {
+    return action != previousAction || now - last >= kDriveTaskRefreshMs;
 }
 
 struct PassengerBoarding {
@@ -7547,7 +7641,9 @@ void retain_passenger_driver_guard(bool playerInVeh, Ref playerVehicle, Ref whee
     const Ref holder = guard.driver_for(playerVehicle);
     if (!valid(holder)) return;
     const bool liveHolder = std::any_of(clones.begin(), clones.end(), [&](const CloneSlot& clone) {
-        return same(clone.actor, holder);
+        if (!same(clone.actor, holder)) return false;
+        // A holder who chose a passenger seat no longer keeps the wheel for themselves.
+        return !(same(clone.assignedVeh, playerVehicle) && clone.assignedSeat >= 0 && now < clone.assignedVehUntilMs);
     });
     if (liveHolder) {
         desired.push_back({playerVehicle, holder});
@@ -7759,6 +7855,7 @@ void run(void*) {
     std::array<CharacterRestore, kMaxClones> characterRestore{};
     auto healthBars = load_health_bars(coopIni);
     auto phoneCameraMode = coop_phone::parse(load_coop_setting(coopIni, coop_phone::setting));
+    auto menuShortcut = coop_shortcuts::parse(load_coop_setting(coopIni, coop_shortcuts::setting));
     bool ammoDisplay = !coop_setting_is(coopIni, "ammo_display", "off");
     bool infiniteAmmo = coop_setting_is(coopIni, "infinite_ammo", "on");
     PlayerIndicators indicators;
@@ -7877,6 +7974,7 @@ void run(void*) {
     std::uint64_t pausedSinceMs = 0;
     const bool hasForward       = has("GET_ENTITY_FORWARD_VECTOR");
     const bool hasEntityVelocity = api->native_exists(kGetEntityVelocity);
+    const bool hasEntitySpeedVector = api->native_exists(kGetEntitySpeedVector);
     const bool hasMovingCamera = api->native_exists(kPublishMovingCoopView);
     const bool hasCamCoord      = has("GET_GAMEPLAY_CAM_COORD");
     const bool hasCamFov        = has("GET_GAMEPLAY_CAM_FOV");
@@ -7913,6 +8011,7 @@ void run(void*) {
     const bool hasLeaveVeh      = has("TASK_LEAVE_VEHICLE");
     const bool hasVehTempAction = has("TASK_VEHICLE_TEMP_ACTION");
     const bool hasSteerBias     = has("SET_VEHICLE_STEER_BIAS");
+    const bool hasVehicleControlFloat = has("_0x67ECBD982B3D09A5");
     const bool hasVehFwdSpeed   = has("SET_VEHICLE_FORWARD_SPEED");
     const bool hasGetSeat       = has("GET_PED_IN_VEHICLE_SEAT");
     const bool hasSeatFree      = has("IS_VEHICLE_SEAT_FREE");
@@ -9486,7 +9585,7 @@ void run(void*) {
                 restore.atMs = tNow + 2500;
             }
         }
-        const GamepadMenuEvents padMenuEv = padMenu.poll(padStates, padConnected, winmmPads, tNow, true);
+        const GamepadMenuEvents padMenuEv = padMenu.poll(padStates, padConnected, winmmPads, tNow, true, menuShortcut);
         const bool toggleMenu = g_reqToggleMenu.exchange(false) || padMenuEv.toggleMenu;
         if (toggleMenu) {
             appearanceRequest.reset();
@@ -9539,6 +9638,7 @@ void run(void*) {
                 view.cameraShared = cameraSharedControl;
                 view.passengerLockOn = passengerLockOn;
                 view.phoneCameraMode = phoneCameraMode;
+                view.menuShortcut = menuShortcut;
                 view.borrowingEnabled = borrowingEnabled;
                 view.aimAvailable = hasAimedEntity;
                 view.clonePickupsEnabled = clonePickupsEnabled;
@@ -9760,6 +9860,12 @@ void run(void*) {
                         save_coop_setting(coopIni, "camera_control", cameraSharedControl ? "shared" : "p1");
                         set_status(cameraSharedControl ? "Camera control: shared (any player's right stick)"
                                                        : "Camera control: P1");
+                        break;
+                    case coop_menu::Operation::CycleMenuShortcut:
+                        menuShortcut = coop_shortcuts::next(menuShortcut);
+                        set_status(save_coop_setting(coopIni, coop_shortcuts::setting, coop_shortcuts::preset(menuShortcut).key)
+                                   ? (std::string("Menu shortcut: ") + coop_shortcuts::preset(menuShortcut).label).c_str()
+                                   : "Menu shortcut changed, save failed");
                         break;
                     case coop_menu::Operation::CyclePhoneCamera:
                         phoneCameraMode = coop_phone::next(phoneCameraMode);
@@ -12672,6 +12778,15 @@ void run(void*) {
                 }
                 c.grabLogged = c.grabWeapon;
             }
+            if (c.dropCheck.weapon && tNow >= c.dropCheck.atMs) {
+                const bool still = hasHasWeapon && A::HAS_PED_GOT_WEAPON(c.actor, c.dropCheck.weapon, 0, false);
+                char line[128];
+                std::snprintf(line, sizeof(line), "story_probe: %s drop of %08X %s", coop_menu::slot_tag(c.slotId), c.dropCheck.weapon,
+                              still ? "did NOT leave the inventory" : "left the inventory");
+                api->log(line);
+                if (still) notify(c.slotId + 1, "the game kept that gun in hand");
+                c.dropCheck = {};
+            }
             // Periodically re-assert AI lock so ambient/traffic AI never reclaims a disguised NPC clone
             if (tNow - c.lastAiLockMs >= 1000) {
                 c.lastAiLockMs = tNow;
@@ -12683,8 +12798,8 @@ void run(void*) {
                 c.leavePendingUntilMs = 0;
                 c.leaveTries = 0;
                 c.lastDriveAction = -1;
-                c.lastVehPosMs = 0;
-                c.lastFwdSpeed = 0.0f;
+                c.driveSpeed = {};
+                c.driveTaskVehicle = {};
                 if (inVeh) {
                     c.enteredVehAtMs = tNow;
                     c.wasMoving = false;
@@ -13035,9 +13150,11 @@ void run(void*) {
                         continue;
                     }
                 }
-                // B / Circle takes the gun at your feet first (the screen offers it); otherwise, with
-                // someone within reach, it throws a punch.
-                if (in.interactPressed && !in.aim && c.grabWeapon && valid(c.trunkVeh) &&
+                // A tap on L1 takes the gun on offer (the screen shows it), as in the game; on the
+                // keyboard the interact key still does. B / Circle is left to fighting.
+                const bool pickPress = (std::exchange(c.l1Tap, false) && c.grabWeapon) ||
+                    (device == InputDevice::Keyboard && in.interactPressed);
+                if (pickPress && !in.aim && c.grabWeapon && valid(c.trunkVeh) &&
                     c.trunkPick < static_cast<int>(c.trunkIds.size())) {
                     const Ref car = c.trunkVeh;
                     // The gun in the car stays there: it is P1's, and a teammate's things are gone with them.
@@ -13058,7 +13175,7 @@ void run(void*) {
                     c.grabScanMs = tNow;   // arrivingWeapon keeps it from being offered twice
                     continue;
                 }
-                if (in.interactPressed && !in.aim && c.grabWeapon) {
+                if (pickPress && !in.aim && c.grabWeapon) {
                     Ref gun = c.grabObj;
                     give_picked_weapon(c, c.grabWeapon, valid(gun) ? "the ground" : "a body", gun);
                     if (valid(gun) && A::DOES_ENTITY_EXIST(gun) && hasIsAttached && A::IS_ENTITY_ATTACHED(gun)) {
@@ -13075,15 +13192,15 @@ void run(void*) {
                     c.grabPed = {};
                     continue;
                 }
-                if (in.interactPressed && !in.aim) {
+                if (in.interactPressed && !in.aim && !c.wheelOpen) {
                     const Ref victim = melee_victim(c, cpos);
                     if (valid(victim)) {
                         start_melee(c, victim, cpos);
                         continue;
                     }
                 }
-                // Manual interact button (B / Circle / E): force immediate ground pickup scan nearby
-                if (in.interactPressed && clonePickupsEnabled) {
+                // Keyboard interact key: look for pickups right away.
+                if (device == InputDevice::Keyboard && in.interactPressed && clonePickupsEnabled) {
                     c.lastPickupCheckMs = 0;
                     bool scheduleSync = false;
                     if (try_clone_ground_pickup(c, cpos, player, ppos, clones, sharePickupsEnabled, tNow,
@@ -13369,7 +13486,8 @@ void run(void*) {
                 if (!c.wheelOpen && tNow - c.cycleDownSinceMs >= 280) {
                     c.wheelItems.clear();
                     for (const std::uint32_t w : collect_ped_weapons(c.actor, hasHasWeapon, hasGetCurWpn, hasBestWpn, hasHeldWpn))
-                        if (w && w != joaat("WEAPON_UNARMED") && w != kGameFistsHash && real_weapon(w, hasWpnGroup, hasGunCheck)) c.wheelItems.push_back(w);
+                        if (w && w != joaat("WEAPON_UNARMED") && w != kGameFistsHash && real_weapon(w, hasWpnGroup, hasGunCheck) &&
+                            !(inVeh && hand_held(w, hasWpnGroup))) c.wheelItems.push_back(w);   // in a car: guns only
                     const std::uint32_t cur = clone_current_weapon(c.actor, hasGetCurWpn, hasHeldWpn);
                     c.wheelAll = c.wheelItems;
                     if (c.wheelAll.size() > 9) {
@@ -13408,6 +13526,37 @@ void run(void*) {
                     }
                 }
                 c.wheelPrevR1 = in.r1Held;
+                // B / Circle with the wheel up lets go of the picked gun: it lands in front, with its rounds.
+                if (c.wheelOpen && in.interactPressed && !inVeh && c.wheelPick >= 0 &&
+                    c.wheelPick < static_cast<int>(c.wheelItems.size())) {
+                    const std::uint32_t w = c.wheelItems[static_cast<std::size_t>(c.wheelPick)];
+                    const int rounds = ammoNatives.read ? std::max(0, read_ammo(c.actor, w).total) : 0;
+                    const std::uint32_t inHand = clone_current_weapon(c.actor, hasGetCurWpn, hasHeldWpn);
+                    const std::string tag = coop_menu::slot_tag(c.slotId);
+                    char line[160];
+                    if (drop_inventory_weapon(c.actor, w, infiniteAmmo ? std::max(rounds, 30) : rounds)) {
+                        c.droppedGuns = true;
+                        c.giveTries.clear();
+                        if (finite(cpos)) g_lastDrop = {cpos, tNow + 4000};
+                        c.wheelAll.erase(std::remove(c.wheelAll.begin(), c.wheelAll.end(), w), c.wheelAll.end());
+                        c.wheelItems.erase(c.wheelItems.begin() + c.wheelPick);
+                        c.wheelPick = -1;
+                        if (inHand == w || c.lastEquippedWeapon == w) {
+                            c.lastEquippedWeapon = 0;
+                            c.weaponIdx = -1;
+                            c.pendingEquipWeapon = 0;
+                            c.pendingEquipUntilMs = 0;
+                        }
+                        notify(c.slotId + 1, "dropped the " + weapon_label(w, hasWpnGroup));
+                        std::snprintf(line, sizeof(line), "story_probe: %s dropped %08X (%s) with %d rounds", tag.c_str(), w,
+                                      weapon_label(w, hasWpnGroup).c_str(), rounds);
+                    } else {
+                        notify(c.slotId + 1, "could not drop that");
+                        std::snprintf(line, sizeof(line), "story_probe: %s could not drop %08X", tag.c_str(), w);
+                    }
+                    api->log(line);
+                    c.dropCheck = {w, tNow + 600};
+                }
             } else if (c.cycleDownSinceMs) {
                 c.cycleDownSinceMs = 0;
                 if (c.wheelOpen) {
@@ -13429,9 +13578,18 @@ void run(void*) {
                         c.pendingEquipUntilMs = 0;
                         set_status((tag + ": " + weapon_label(w, hasWpnGroup)).c_str());
                     }
+                } else if (!inVeh && c.grabWeapon) {
+                    c.l1Tap = true;   // a gun is on offer: the tap takes it (see the pickups)
                 } else {
                     cycle_clone_weapon(c, hasGiveWpnCol, hasHasWeapon, hasSetWeapon, hasGetCurWpn,
                                        hasBestWpn, hasHeldWpn);
+                    // In a car a tap goes on to the next gun: bats and grenades are of no use there.
+                    for (int skip = 0; inVeh && skip < 12; ++skip) {
+                        const std::uint32_t inHandNow = clone_effective_weapon(c, hasGetCurWpn, hasHeldWpn);
+                        if (c.weaponIdx < 0 || (is_firearm_weapon(inHandNow) && !hand_held(inHandNow, hasWpnGroup))) break;
+                        cycle_clone_weapon(c, hasGiveWpnCol, hasHasWeapon, hasSetWeapon, hasGetCurWpn,
+                                           hasBestWpn, hasHeldWpn);
+                    }
                 }
             }
             return c.wheelOpen;
@@ -13457,6 +13615,12 @@ void run(void*) {
                         lock_clone_ai(c.actor, player, c.usesNpcAppearance);
                     }
                     if (cloneIsDriver) {
+                        if (!same(c.driveTaskVehicle, veh)) {
+                            c.driveTaskVehicle = veh;
+                            c.lastDriveAction = -1;
+                            c.driveSpeed = {};
+                            c.currentSteerBias = 0.0f;
+                        }
                         c.prevPassengerAccel = false;
                         c.shuffleUntilMs = 0;
                         // Parked cars are entered without the player's hotwire step, so their engine
@@ -13469,29 +13633,29 @@ void run(void*) {
                         if (same(c.targetVeh, veh) && c.targetSeat == kDriverSeat) {
                             clear_clone_veh_target(c);
                         }
-                        // Measure forward speed along vehicle nose without 0ms-tick glitches
-                        float fwdSpeed = c.lastFwdSpeed;
-                        Vec3 vp = A::GET_ENTITY_COORDS(veh, true);
-                        if (finite(vp)) {
-                            if (c.lastVehPosMs == 0 || (tNow - c.lastVehPosMs) >= 500) {
-                                c.lastVehPos = vp;
-                                c.lastVehPosMs = tNow;
-                                c.lastFwdSpeed = 0.0f;
-                                fwdSpeed = 0.0f;
-                            } else if (hasForward && (tNow - c.lastVehPosMs) >= 20) {
-                                Vec3 fw = A::GET_ENTITY_FORWARD_VECTOR(veh);
-                                if (finite(fw)) {
-                                    float dtVeh = static_cast<float>(tNow - c.lastVehPosMs) / 1000.0f;
-                                    fwdSpeed = ((vp.x - c.lastVehPos.x) * fw.x + (vp.y - c.lastVehPos.y) * fw.y) / dtVeh;
-                                    c.lastFwdSpeed = fwdSpeed;
+                        // Forward speed along the nose: the car's own velocity, else from how far it moved.
+                        float fwdSpeed = c.driveSpeed.forward;
+                        if (hasForward) {
+                            const Vec3 fw = A::GET_ENTITY_FORWARD_VECTOR(veh);
+                            if (dispatched() && finite(fw) && (fw.x != 0.0f || fw.y != 0.0f || fw.z != 0.0f)) {
+                                std::optional<Vec3> velocity;
+                                if (hasEntityVelocity) {
+                                    const auto v = shvi::invoke<Vec3>(kGetEntityVelocity, veh.lo, veh.hi);
+                                    if (dispatched() && finite(v)) velocity = v;
                                 }
-                                c.lastVehPos = vp;
-                                c.lastVehPosMs = tNow;
+                                if (!velocity && hasEntitySpeedVector) {
+                                    const auto v = shvi::invoke<Vec3>(kGetEntitySpeedVector, veh.lo, veh.hi, false);
+                                    if (dispatched() && finite(v)) velocity = v;
+                                }
+                                const auto vp = A::GET_ENTITY_COORDS(veh, true);
+                                const auto position = dispatched() && finite(vp) ? std::optional{vp} : std::nullopt;
+                                fwdSpeed = c.driveSpeed.sample(fw, velocity, position, tNow);
                             }
                         }
 
-                        // L1 aims here, so the weapon wheel is on D-pad right: tap for the next gun, hold to choose.
-                        if (weapon_wheel(in.dpadRight && !navigating)) {
+                        // L1 aims here, so the weapon wheel is on X / Square (as a test) or D-pad right:
+                        // tap for the next gun, hold to choose.
+                        if (weapon_wheel((in.dpadRight || in.xHeld) && !navigating)) {
                             in.aimRight = in.aimUp = 0.0f;
                             if (in.r1Held) in.handbrake = false;   // steps through the kind instead
                             carWheelOpen = true;
@@ -13577,28 +13741,43 @@ void run(void*) {
                         // Build 1794606036: action 1's update at RVA 0xACB0B0 writes light brake
                         // (0.2) and only runs its steering helper if the constructor flag is set.
                         // The TASK_VEHICLE_TEMP_ACTION native leaves that flag clear.
-                        const bool holdIdle = c.usesNpcAppearance || same(playerVehicle, veh) ||
-                            (boarding.pending() && same(boarding.driver, c.actor) && same(boarding.reserved.vehicle, veh));
-                        const bool keepDriverIdle = refresh_driver_idle(holdIdle, action, c.lastVehActionMs, tNow);
+                        // (from v2.1.0) Coasting: action 40 keeps the steering centred without touching
+                        // the pedals, and the pedals are let go of explicitly. Action 1 braked lightly.
+                        constexpr int kCenteredSteeringAction = 40;
+                        const bool coastWithCenteredSteering = hasVehicleControlFloat && action == 0;
+                        const bool releasedThrottle = device != InputDevice::Keyboard && hasVehTempAction &&
+                            driver_released_throttle(c.lastDriveAction, action);
                         if (hasVehTempAction) {
-                            if (action != 0) {
-                                if (action != c.lastDriveAction || (tNow - c.lastVehActionMs >= 180)) {
-                                    A::TASK_VEHICLE_TEMP_ACTION(c.actor, veh, action, 600);
+                            if (refresh_driver_task(c.lastDriveAction, action, c.lastVehActionMs, tNow)) {
+                                const int tempAction = action != 0 ? action :
+                                    (coastWithCenteredSteering ? kCenteredSteeringAction : 1);
+                                A::TASK_VEHICLE_TEMP_ACTION(c.actor, veh, tempAction, kDriveTaskDurationMs);
+                                if (dispatched()) {
                                     c.lastDriveAction = action;
                                     c.lastVehActionMs = tNow;
                                 }
-                            } else if (c.lastDriveAction != 0 || keepDriverIdle || (tNow - c.lastVehActionMs >= 220)) {
-                                A::TASK_VEHICLE_TEMP_ACTION(c.actor, veh, 1, 500);
-                                c.lastDriveAction = 0;
-                                c.lastVehActionMs = tNow;
+                            }
+                            if (coastWithCenteredSteering) {
+                                // The selector is rotated by 32 bits by the native; mode 2 matches the steer bias.
+                                constexpr std::uint64_t kThrottleChannel = 0xEA0151DC00000000ull;
+                                constexpr std::uint64_t kBrakeChannel = 0x0E83633C00000000ull;
+                                constexpr std::uint64_t kHandbrakeChannel = 0x281E61A500000000ull;
+                                constexpr int kScriptInputMode = 2;
+                                using shvi::nativedb::_UNNAMED::_0x67ECBD982B3D09A5;
+                                _0x67ECBD982B3D09A5(veh, kThrottleChannel, 0.0f, kScriptInputMode);
+                                _0x67ECBD982B3D09A5(veh, kBrakeChannel, 0.0f, kScriptInputMode);
+                                _0x67ECBD982B3D09A5(veh, kHandbrakeChannel, 0.0f, kScriptInputMode);
                             }
                         }
                         // Apply speed-sensitive, rate-limited steering after each task refresh.
                         const float targetBias = vehicle_steer_bias(in.steer, fwdSpeed);
-                        c.currentSteerBias = step_vehicle_steer(c.currentSteerBias, targetBias, dt);
+                        c.currentSteerBias = step_vehicle_steer(c.currentSteerBias, targetBias, dt, releasedThrottle);
                         if (hasSteerBias) A::SET_VEHICLE_STEER_BIAS(veh, c.currentSteerBias);
                     } else {
                         c.currentSteerBias = 0.0f;
+                        c.driveSpeed = {};
+                        c.lastDriveAction = -1;
+                        c.driveTaskVehicle = {};
                         const bool inFrontPassenger = valid(veh) && hasGetSeat &&
                             same(A::GET_PED_IN_VEHICLE_SEAT(veh, kFrontPassengerSeat), c.actor);
                         const bool driverSeatOpen = inFrontPassenger &&
@@ -14710,9 +14889,9 @@ void run(void*) {
                         ui_text(x0 + 0.064f * z, y0 + 0.008f * z, offer ? weapon_label(w, hasWpnGroup) : c.toast, {255, 255, 255, 255},
                                 0.24f * z, true, shvi::ui::Align::Left);
                         ui_text(x0 + 0.064f * z, y0 + 0.032f * z, offer ? std::string(coop_menu::slot_tag(c.slotId)) +
-                                    (!valid(c.trunkVeh) ? ": press B / Circle to pick up" : c.trunkGuns.size() < 2 ? ": B / Circle takes it from the trunk" :
+                                    (!valid(c.trunkVeh) ? ": tap LB / L1 to pick up" : c.trunkGuns.size() < 2 ? ": tap LB / L1 to take it from the trunk" :
                                      ": trunk " + std::to_string(c.trunkPick + 1) + "/" + std::to_string(c.trunkGuns.size()) +
-                                     ", B / Circle takes, D-pad browses")
+                                     ", tap LB / L1 takes, D-pad browses")
                                                                 : std::string(coop_menu::slot_tag(c.slotId)),
                                 accent, 0.21f * z, false, shvi::ui::Align::Left);
                     }
@@ -14738,8 +14917,8 @@ void run(void*) {
                         }
                         if (controlHints)
                             ui_text(cx, cy + 0.215f * z, c.wheelAll.size() > c.wheelItems.size()
-                                ? "right stick to pick, R1 for the next of that kind, let go of L1"
-                                : "right stick to pick, let go of L1", {220, 220, 220, 220}, 0.22f * z, false,
+                                ? "right stick to pick, R1 for the next of that kind, B drops it, let go of L1"
+                                : "right stick to pick, B / Circle drops it, let go of L1", {220, 220, 220, 220}, 0.22f * z, false,
                                     shvi::ui::Align::Center);
                         for (int k = 0; k < n; ++k) {
                             const float a = kTwoPi * static_cast<float>(k) / static_cast<float>(n);
@@ -14762,15 +14941,15 @@ void run(void*) {
                             "Walk  L stick     Run  tap A / Cross     Sprint  hold A / Cross     Jump, vault  X / Square",
                             "Aim  L2 (locks on)     Shoot  R2     Next target  flick R stick     Auto aim / laser  R3",
                             "Talk, sit down, lean on things  D-pad right",
-                            "Next weapon  tap L1       Weapon wheel  hold L1       (at the wheel of a car: D-pad right)",
-                            "Punch, hit, pick up  B / Circle     Crouch  L3     Car  Y / Triangle     Ladder  X / Square",
+                            "Pick up  tap L1     Next weapon  tap L1     Wheel  hold L1 (B drops a gun)     Driving: hold X / Square",
+                            "Punch, hit  B / Circle     Crouch  L3     Car  Y / Triangle     Ladder  X / Square",
                             "Grenades: aim  L2, throw  R2; aim and B / Circle sets off sticky bombs",
                             "Cover  R1 (aim to pop out; R1 again or push the stick to leave)",
                             "Driving: R2 gas, L2 brake, R1 handbrake; hold L1 to aim, R1 to shoot",
                             "Riding along: L2 aims, the left stick points the gun around the car (down is behind)",
                             "Horn  hold L3 in any seat       D-pad: up marks a target, down gives ammo, hold left to catch up",
                             "Share: camera zoom on foot, camera distance in a car",
-                            "Options: show or hide this card       Co-op menu  L3 + R3",
+                            "Options: show or hide this card       Co-op menu  R1 + D-pad left (or F8)",
                         };
                         constexpr float w = 0.40f, lineH = 0.024f;
                         const float h = 0.040f + lineH * static_cast<float>(std::size(kLines));

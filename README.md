@@ -2,15 +2,34 @@
 
 Experience GTA VI Story Mode with up to three friends through shared-screen cooperative gameplay. Play locally on the same PC or remotely using input-streaming tools, without dedicated multiplayer servers.
 
-**4PlayersCoop v2.0.0 for VODKA v0.7.3.** Choose the matching version on [GitHub Releases](https://github.com/vyksav/4PlayersCoop/releases) before installing.
+**[Download v2.1.0 for Windows x64](https://github.com/vyksav/4PlayersCoop/releases/tag/v2.1.0)** · Stable release for **VODKA v0.7.3**
 
-> **Using LarpCity 1.2.4?** `v2.0.0` targets **VODKA v0.7.3** (the successor to LARP) and is **not compatible with LARP v1.2.4**. If you still play on LarpCity 1.2.4, use [4PlayersCoop v1.1.0](https://github.com/vyksav/4PlayersCoop/releases/tag/v1.1.0).
+> **Using LarpCity 1.2.4?** `v2.1.0` targets **VODKA v0.7.3** (the successor to LARP) and is **not compatible with LARP v1.2.4**. If you still play on LarpCity 1.2.4, use [4PlayersCoop v1.1.0](https://github.com/vyksav/4PlayersCoop/releases/tag/v1.1.0).
 
-[Screenshots & video](#screenshots--gameplay-video) · [Installation](#clean-installation) · [Upgrading from v1.1.0](#upgrading-from-v110-larpcity-124) · [Full controls](CONTROLS.md) · [Changelog](CHANGELOG.md) · [Support](#support-and-bug-reports)
+[Screenshots & video](#screenshots--gameplay-video) · [Installation](#clean-installation) · [Upgrade from v2.0.x](#upgrading-from-v20x) · [Upgrading from v1.1.0](#upgrading-from-v110-larpcity-124) · [Full controls](CONTROLS.md) · [Changelog](CHANGELOG.md) · [Support](#support-and-bug-reports)
 
 ![Shared-screen co-op in GTA VI Story Mode](docs/GTAVI-Coop-Image1.jpg)
 
-Version 2.0.0 migrates 4PlayersCoop to **VODKA v0.7.3** with native PlayStation HID + XInput multi-controller routing, idle overlay optimization, Story Character skin swapping, improved NPC appearance borrowing (**Beta**), driver-owned vehicle camera control, P2–P4 NPC carjacking, passenger seat hold with voluntary wheel shuffle, and isolated pause controls. See the [changelog](CHANGELOG.md) for the full list of changes.
+With feedback from the community beta tests, we consider **v2.1.0 our most stable and complete release yet for gameplay, performance and the overall co-op experience**.
+
+## What's new since v2.0.2
+
+**Driving and camera**
+
+- P2–P4 can get back behind the wheel when P1 stays in the passenger seat. Let go of the accelerator to coast straight, or brake to slow down before shifting into reverse.
+- The driver keeps the camera while P1 uses assisted aim or carries a throwable. With P1's phone in **2D Overlay**, the driver can still orbit the car and look behind with R3.
+- When P1 rides along, the driver now feels vehicle rumble on supported Xbox and PlayStation controllers.
+
+**Combat and movement**
+
+- P2–P4 can aim, shoot and cycle firearms while driving. With Infinite Ammo off, shots use ammunition and weapons need reloading.
+- P1 gets assisted aim as a passenger while retaining the weapon wheel and native throwable controls. Auto-aim skips teammates in the same car and tracks crouching, prone and seated targets more accurately.
+- P2–P4 turn more quickly when reversing direction on foot. Giving them another weapon or loadout keeps their previous weapons.
+
+**Shortcuts and stability**
+
+- Open the menu with **RB/R1 + D-pad Left** by default, or choose one of six presets under **Menu shortcut**. **F8** still works.
+- The mod sends fewer repeated aiming commands on foot and in vehicles. Changing seats also cancels pending cleanup for the old seat. Both changes reduce unnecessary work in busy fights and address a recurring crash risk.
 
 ## Screenshots & Gameplay Video
 
@@ -28,7 +47,7 @@ Version 2.0.0 migrates 4PlayersCoop to **VODKA v0.7.3** with native PlayStation 
 
 [![Watch 4PlayersCoop v1.0.0 gameplay demo on YouTube](https://img.youtube.com/vi/LuQS2LR_EJQ/maxresdefault.jpg)](https://www.youtube.com/watch?v=LuQS2LR_EJQ)
 
-> **Note:** This video showcases the **first release (`v1.0.0`)**. The mod has since been updated through **v2.0.0** with major additions including **VODKA v0.7.3** migration, native PlayStation HID controllers, Story Character & NPC (Beta) skin swapping, driver-owned vehicle camera control, P2–P4 NPC carjacking, passenger seat hold with voluntary wheel shuffle, isolated pause controls, overhead and side Health & Ammo HUD, Friendly Fire, infinite ammo, and teammate revival.
+> This video shows the original v1.0.0 release. See the [controls guide](CONTROLS.md) for current shortcuts.
 
 ## Features
 
@@ -38,7 +57,7 @@ Version 2.0.0 migrates 4PlayersCoop to **VODKA v0.7.3** with native PlayStation 
 - Isolated pause control: only **P1** (on P1's assigned device) and **Keyboard** (`Esc` / `P`) can pause the game; P2–P4 controllers cannot accidentally trigger pause.
 - Independent combat, target selection (`Q`/`E` or right-stick flick), individual loadouts, shared or individual pickups, customizable health bars, ammo display, optional infinite ammo, configurable Friendly Fire, and manual or automatic teammate revival.
 - Cooperative driving:
-  - Whoever drives the vehicle (P1–P4) moves the vehicle camera (`Right Stick` / `Mouse` + `Look Behind`); P1 keeps free-aim camera control while aiming out the window.
+  - Whoever drives the vehicle (P1–P4) moves the vehicle camera (`Right Stick` / `Mouse` + `Look Behind`); P1 can use assisted aim from a passenger seat without taking over the camera.
   - P2–P4 carjack NPC drivers out of occupied vehicles just like P1, while always boarding ally-driven vehicles as passengers.
   - Passengers stay seated when the driver exits and can move voluntarily to an empty driver seat by pressing accelerate (`W` or `RT`/`R2`).
 - **Story Characters** skin selector (Jason, Lucia and story characters available at your story point) with accurate default protagonist labels.
@@ -61,9 +80,9 @@ Co-op runs in offline Story Mode. Everyone shares one view. Remote desktop tools
 ## Clean installation
 
 1. Set up **VODKA v0.7.3** (portable ZIP or Windows installer) in its own folder. Open **VODKA Launcher** once, configure your game folder (`game_scarlett_master.exe`), install the recommended runtimes (`D3D12`, `DLSS`/`FSR`, etc.), confirm that Story Mode starts, and then **close both the game and VODKA Launcher**.
-2. Download `4PlayersCoop-v2.0.0-Windows-x64.zip` and the release's `SHA256SUMS.txt` from [GitHub Releases](https://github.com/vyksav/4PlayersCoop/releases). In PowerShell, run `Get-FileHash .\4PlayersCoop-v2.0.0-Windows-x64.zip -Algorithm SHA256` and compare the result with the ZIP's entry. Stop if they differ.
+2. Download `4PlayersCoop-v2.1.0-Windows-x64.zip` and the release's `SHA256SUMS.txt` from [GitHub Releases](https://github.com/vyksav/4PlayersCoop/releases). In PowerShell, run `Get-FileHash .\4PlayersCoop-v2.1.0-Windows-x64.zip -Algorithm SHA256` and compare the result with the ZIP's entry. Stop if they differ.
 3. Extract the **entire Windows ZIP** directly into your **VODKA v0.7.3** folder (beside `vodka.exe` and `vodka-launcher.exe`). You should see `Play-Coop.cmd`, `vodka-coop.exe`, `PROVENANCE.json`, `SHA256SUMS.txt`, `scripts/`, and `runtime/` beside `vodka.exe`. Keep the downloaded outer checksum file elsewhere.
-4. Make sure `vodka.exe` and `vodka-launcher.exe` are closed, then run **Play-Coop.cmd**. Once you can move in Story Mode, press **F8** (or **RB/R1 + D-pad Left** / **L3 + R3**) and select **P2 → Create P2**.
+4. Make sure `vodka.exe` and `vodka-launcher.exe` are closed, then run **Play-Coop.cmd**. Once you can move in Story Mode, press **F8** (or **RB/R1 + D-pad Left** by default) and select **P2 → Create P2**.
 
 `Play-Coop.cmd` reads your VODKA `launcher-config.json` automatically (portable folder first, then `%APPDATA%\app.skuza.vodka\launcher-config.json`) so your game path, saves, shader cache, resolution, DLSS/FSR/XeSS/Streamline/MFG settings, and bindings carry over automatically. It also verifies `vodka-coop.exe`, `runtime/shvi/shvi_core.dll`, and `runtime/shvi/plugins/story_probe.asi` against both `SHA256SUMS.txt` and `PROVENANCE.json` on every launch.
 
@@ -73,12 +92,16 @@ To verify your paths and hashes without starting the game, run:
 .\Play-Coop.cmd -Check
 ```
 
+## Upgrading from v2.0.x
+
+Close the game and VODKA Launcher. Back up `runtime/shvi/coop.ini`, then extract the complete [v2.1.0 Windows ZIP](https://github.com/vyksav/4PlayersCoop/releases/download/v2.1.0/4PlayersCoop-v2.1.0-Windows-x64.zip) into your VODKA v0.7.3 folder. Copy your preferred settings into the new INI so you keep the new shortcut options. Run `Play-Coop.cmd -Check` before playing.
+
 ## Upgrading from v1.1.0 (LarpCity 1.2.4)
 
 1. Close LARP / VODKA completely and back up your old `profile/` folder (saves and `coop-input.cfg`) and `runtime/shvi/coop.ini` outside the destination.
 2. Set up a fresh **VODKA v0.7.3** folder (never extract VODKA files on top of an old LarpCity folder or reuse old LARP shader caches).
 3. Use VODKA Launcher's **PC Setup** page to import your LarpCity saves (or copy your save files into VODKA's `data/7952987A/saves/` folder), verify Story Mode loads cleanly, and close VODKA Launcher.
-4. Extract `4PlayersCoop-v2.0.0-Windows-x64.zip` into the VODKA v0.7.3 folder and transfer your preferred settings into `runtime/shvi/coop.ini` (leaving new keys/defaults intact).
+4. Extract `4PlayersCoop-v2.1.0-Windows-x64.zip` into the VODKA v0.7.3 folder and transfer your preferred settings into `runtime/shvi/coop.ini` (leaving new keys/defaults intact).
 5. Launch via **Play-Coop.cmd**, reassign devices in **F8 → P1 / P2–P4 → Device** if needed (assignments save to `coop-input.cfg` inside VODKA's `data` directory), and confirm your save works.
 
 ## Mod Menu and configuration
@@ -87,7 +110,7 @@ P1 controls the protagonist. Each friend controls a separate character (a **clon
 
 Open **F8 → P1 → Device** to choose your input. Create each teammate from their own page, then choose **Device** there. If a device is reserved, change its current owner's assignment first. **Reunite team** brings teammates back to P1.
 
-**Dynamic camera** starts with the first clone and restores the original view when the last one is removed. You can toggle it at any time in the menu or with **F6** / **Ctrl+6** (**Shift+F6** keeps VODKA's cursor lock shortcut). Under **Weapons & pickups**, choose individual or team pickups. Use a player's **Weapon** page for a specific loadout, **Story Characters** to swap between story models (Jason, Lucia, and unlocked story characters), or **Change appearance (NPC) [Beta]** to borrow a nearby or aimed NPC's appearance in-place.
+**Dynamic camera** starts with the first clone and restores the original view when the last one is removed. You can toggle it at any time in the menu or with **F6** or **Ctrl+6**. **Shift+F6** keeps VODKA's cursor lock shortcut. Under **Weapons & pickups**, choose individual or team pickups. Use a player's **Weapon** page for a specific loadout, **Story Characters** to swap between story models (Jason, Lucia, and unlocked story characters), or **Change appearance (NPC) [Beta]** to borrow a nearby or aimed NPC's appearance in-place.
 
 The menu saves these preferences to `runtime/shvi/coop.ini`. Close the game before editing by hand.
 
@@ -111,14 +134,17 @@ Any downed player (P1–P4) can be revived by a teammate crouching next to them 
 
 | Action | Keyboard and mouse | Xbox / PlayStation |
 | --- | --- | --- |
-| Toggle Co-op menu | F8 | RB / R1 + D-pad Left, or L3 + R3 |
+| Toggle Co-op menu | F8 | RB / R1 + D-pad Left by default (configurable under **Menu shortcut**) |
 | Toggle Dynamic camera | F6 or Ctrl+6 | Via Co-op menu |
 | Toggle VODKA cursor lock / settings | Shift+F6 / F10 | — |
 | Pause game | Esc or P (always allowed) | Start / Options (**P1 only**) |
 | Select / back in menu | Enter / Backspace | A / B or Cross / Circle |
 | Move | W A S D | Left stick |
 | Aim / fire | Right / left mouse button | LT / RT or L2 / R2 |
-| Cycle weapon (P2–P4) | Tab | LB / L1 |
+| Cycle weapon on foot or as a passenger (P2–P4) | Tab | LB / L1 |
+| Aim while driving (P2–P4) | Hold right mouse button | Hold LB / L1 |
+| Fire while aiming as driver (P2–P4) | Left mouse button or G | RB / R1 |
+| Next gun / weapon wheel while driving (P2–P4) | Tab | Tap / hold X / Square (or D-pad Right) |
 | Switch targets while aiming | Q / E | Flick right stick |
 | Ping who you aim at, or where you are | T | D-pad Up (P2–P4), hold Share / View (P1) |
 | Give ammo to the nearest teammate (P2–P4) | K | D-pad Down |
@@ -130,7 +156,9 @@ See the **[full controls guide](CONTROLS.md)** for P1 camera modes, P2–P4 mapp
 
 ## Known Issues & Limitations
 
-- **Change appearance (NPC) is Beta**: borrowing an ambient NPC's appearance is much more stable in v2.0.0 (no longer deadlocks on VODKA and transforms in-place), but NPC entities can still exhibit occasional animation, vehicle, or AI quirks. Keep the default protagonist or **Story Characters** models for the most predictable experience.
+- When P1 rides with a teammate, the camera may zoom slightly at low speeds. P1 can fire with assisted aim even when the lean-out animation is missing.
+
+- **Change appearance (NPC) is Beta**: borrowing an ambient NPC's appearance is more stable than in the LarpCity builds (no longer deadlocks on VODKA and transforms in-place), but NPC entities can still exhibit occasional animation, vehicle, or AI quirks. Keep the default protagonist or **Story Characters** models for the most predictable experience.
 - **Story Characters** depends on your current story progress and some non-protagonist characters may show missing textures in early chapters.
 - **First-person FOV override**: VODKA's custom first-person FOV hook is automatically disabled while 4PlayersCoop is loaded so ScriptHook VI can safely own the shared scene camera. Stock VODKA (`vodka.exe` / `vodka-launcher.exe`) retains it.
 - **Native PlayStation controllers**: when using DualShock 4 or DualSense directly over USB/Bluetooth, avoid running third-party virtual Xbox remappers (such as DS4Windows exposing a duplicate XInput pad) at the same time, or one controller may appear twice. Adaptive trigger/haptic effects remain disabled in co-op for input stability.
@@ -155,7 +183,7 @@ Plans depend on technical feasibility and community feedback. There are no promi
 
 ## Support and bug reports
 
-Use [GitHub Issues](https://github.com/vyksav/4PlayersCoop/issues) for technical support and bug reports. Include the mod version (`v2.0.0`), VODKA version (`v0.7.3`), game build, GPU and driver, player count, device assignments, steps to reproduce, expected and actual results, and how often it happens.
+Use [GitHub Issues](https://github.com/vyksav/4PlayersCoop/issues) for technical support and bug reports. Include the mod version (`v2.1.0`), VODKA version (`v0.7.3`), game build, GPU and driver, player count, device assignments, steps to reproduce, expected and actual results, and how often it happens.
 
 Attach relevant excerpts from `runtime/logs/play-coop-*.out.log`, `runtime/logs/play-coop-*.err.log`, and `runtime/logs/play-coop-*.shvi.log` (or `runtime/shvi/shvi.log`). Remove personal paths and identifiers first.
 

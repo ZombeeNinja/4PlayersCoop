@@ -18,7 +18,7 @@ List the steps from launch to the failure. For co-op, start with `Play-Coop.cmd`
 What you expected to happen instead.
 
 ## Setup Details
-Examples of compatible setups: 4PlayersCoop v2.0.0 + VODKA v0.7.3, or 4PlayersCoop v1.1.0 + LarpCity 1.2.4.
+Examples of compatible setups: 4PlayersCoop v2.1.0 + VODKA v0.7.3, or 4PlayersCoop v1.1.0 + LarpCity 1.2.4.
 
 - **Exact 4PlayersCoop version:**
 - **Host name and exact version:**
@@ -38,6 +38,6 @@ Compare the two setups using the same host version, game build, and scene. Choos
 ## Logs
 Attach only relevant excerpts from the same run. Remove personal paths and identifiers before posting.
 
-- **4PlayersCoop v2.0.0:** `runtime/logs/play-coop-*.out.log`, `runtime/logs/play-coop-*.err.log`, and `runtime/logs/play-coop-*.shvi.log`. If the last file is missing, use `runtime/shvi/shvi.log` if it contains output from that run.
+- **4PlayersCoop v2.1.0:** `runtime/logs/play-coop-*.out.log`, `runtime/logs/play-coop-*.err.log`, and `runtime/logs/play-coop-*.shvi.log`. If the last file is missing, use `runtime/shvi/shvi.log` if it contains output from that run.
 - **4PlayersCoop v1.1.0:** `profile/logs/play.log` and `runtime/shvi/shvi.log`.
 - **Crash log:** Include an excerpt from `crashes.log` only if it exists for that run.

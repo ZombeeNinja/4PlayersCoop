@@ -3,6 +3,7 @@
 #include <shvi/vi_ui.hpp>
 #include "coop_health.h"
 #include "coop_phone.h"
+#include "coop_shortcuts.h"
 
 #include <array>
 #include <cmath>
@@ -26,7 +27,7 @@ enum class Operation {
     ToggleClonePickups, ToggleSharePickups, ToggleFriendlyFire, ToggleCloneRevive, CycleHealthBars, ToggleAmmoDisplay,
     ToggleInfiniteAmmo, CyclePhoneCamera, ReviveProtagonist, ToggleCameraControl,
     TogglePassengerLockOn, ToggleControlHints, CycleWeaponText, ToggleTargetDot, CycleAimAssist, CycleAssistPower,
-    TogglePings, ToggleSecondWind, ToggleCallouts, ToggleChallenges, ToggleTeamHeal, ResetStats
+    TogglePings, ToggleSecondWind, ToggleCallouts, ToggleChallenges, ToggleTeamHeal, ResetStats, CycleMenuShortcut
 };
 enum class SlotState { Empty, Creating, Waiting, Untracked, Active, Dead, Removing, Failed };
 
@@ -87,6 +88,7 @@ struct View {
     bool hasClones = false;
     bool cameraAvailable = false;
     bool cameraSelected = false;
+    coop_shortcuts::Menu menuShortcut = coop_shortcuts::Menu::RbLeft;
     coop_phone::Mode phoneCameraMode = coop_phone::Mode::Overlay;
     bool borrowingEnabled = true;
     bool aimAvailable = false;
@@ -115,7 +117,7 @@ struct View {
         return protagonist == other.protagonist && protagonistDevices == other.protagonistDevices &&
             clones == other.clones && hasClones == other.hasClones &&
             cameraAvailable == other.cameraAvailable && cameraSelected == other.cameraSelected &&
-            phoneCameraMode == other.phoneCameraMode &&
+            phoneCameraMode == other.phoneCameraMode && menuShortcut == other.menuShortcut &&
             borrowingEnabled == other.borrowingEnabled && aimAvailable == other.aimAvailable &&
             clonePickupsEnabled == other.clonePickupsEnabled &&
             sharePickupsEnabled == other.sharePickupsEnabled && cameraShared == other.cameraShared &&
@@ -181,6 +183,9 @@ public:
         Button(protagonist, "Aim assist strength", {Operation::CycleAssistPower})
             .Tag(view.assistPower == 0 ? "Normal" : (view.assistPower == 1 ? "Strong" : "Max"), kTagOn)
             .Hint("All players: how much free aim and the last player standing are helped onto people");
+        Button(protagonist, "Menu shortcut", {Operation::CycleMenuShortcut})
+            .Tag(coop_shortcuts::preset(view.menuShortcut).label, kStatus)
+            .Hint("Which controller buttons open this menu. F8 always works.");
         Button(protagonist, "Control hints", {Operation::ToggleControlHints})
             .Tag(view.controlHints ? "On" : "Off", view.controlHints ? kTagOn : kTagMuted)
             .Hint("P2-P4 controls card and the weapon wheel tip on screen");
@@ -719,7 +724,7 @@ private:
             { "..........", ".###..###.", "##########", "##########", ".########.", "..######..", "...####...", "....##....", "..........", ".........." }, // Health Bars
             { "..#...#...", ".###.###..", ".###.###..", ".###.###..", ".###.###..", ".###.###..", ".###.###..", "..........", ".###.###..", ".........." }, // Ammo
         };
-        constexpr std::array iconForRow{0, 1, 1, 1, 2, 5, 8, 9, 3, 7, 9, 1, 4, 6};
+        constexpr std::array iconForRow{0, 1, 1, 1, 2, 5, 8, 9, 3, 7, 9, 1, 4, 6, 0};
         if (static_cast<std::size_t>(index) >= iconForRow.size()) return;
         constexpr float pixelY = 0.0022f;
         const float pixelX = pixelY / aspect;

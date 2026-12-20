@@ -10,7 +10,7 @@ from hashlib import sha256
 RUST = '+1.98.1'
 TARGET = 'x86_64-pc-windows-msvc'
 SDK = '10.0.22621.0'
-HOST_BUILD = '4playerscoop-v2.0.2'
+HOST_BUILD = '4playerscoop-v2.1.0'
 OUTPUTS = {
     'vodka-coop.exe': f'rust/{TARGET}/release/vodka.exe',
     'runtime/shvi/shvi_core.dll': 'plugin/shvi/Release/shvi_core.dll',
@@ -22,7 +22,8 @@ def run(*args, **kwargs):
     subprocess.run(args, check=True, **kwargs)
 
 
-def compile_all(root):
+def compile_all(root, host_build=None):
+    host_build = host_build or HOST_BUILD
     src = root / 'source'
     if any((root / d).exists() for d in ('core', 'plugin', 'rust', 'empty-home')):
         raise SystemExit('Use a new build directory')
@@ -33,7 +34,7 @@ def compile_all(root):
     )
     os.environ['CARGO_PROFILE_RELEASE_LTO'] = 'fat'
     os.environ['CARGO_PROFILE_RELEASE_CODEGEN_UNITS'] = '1'
-    os.environ['VODKA_BUILD_ID'] = HOST_BUILD
+    os.environ['VODKA_BUILD_ID'] = host_build
     os.environ.pop('RUSTFLAGS', None)
     os.environ['DXC'] = str(Path(os.environ['WindowsSdkDir']) / 'bin' / SDK / 'x64/dxc.exe')
     tools = {}
@@ -81,7 +82,7 @@ def compile_all(root):
     run('cargo', RUST, 'build', '--frozen', '--release', '-p', 'larp', '--target', TARGET,
         cwd=src / 'vodka')
     host_bin = (root / OUTPUTS['vodka-coop.exe']).read_bytes()
-    if f'VODKA-BUILD-ID:{HOST_BUILD};'.encode() not in host_bin or b'VODKA-CPU:x86-64-v3;' not in host_bin:
+    if f'VODKA-BUILD-ID:{host_build};'.encode() not in host_bin or b'VODKA-CPU:x86-64-v3;' not in host_bin:
         raise ValueError('VODKA host binary missing expected build or CPU markers')
     core_bin = (root / OUTPUTS['runtime/shvi/shvi_core.dll']).read_bytes()
     if b'coop perf:' not in core_bin or b'coop phone:' not in core_bin:

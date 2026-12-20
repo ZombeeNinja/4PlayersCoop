@@ -1,12 +1,12 @@
-# Building 4PlayersCoop v2.0.0 for Windows x64
+# Building 4PlayersCoop v2.1.0 for Windows x64
 
-For installation, use the compiled Windows ZIP from [GitHub Releases](https://github.com/vyksav/4PlayersCoop/releases) and the [player guide](README.md). This document covers the **v2.0.0** build targeting **VODKA v0.7.3** (`x86-64-v3`).
+For installation, use the compiled Windows ZIP from [GitHub Releases](https://github.com/vyksav/4PlayersCoop/releases) and the [player guide](README.md). This document covers the **v2.1.0** build targeting **VODKA v0.7.3** (`x86-64-v3`).
 
 ## Choose the source
 
 - **Historical LARP releases.** For `v1.1.0` (LarpCity 1.2.4) or `v1.0.0`, use their respective [GitHub Releases](https://github.com/vyksav/4PlayersCoop/releases) and Corresponding Source archives.
 - **Current checkout.** Start with the validation workflow below. It prepares pinned dependencies, applies and reverse-checks all patches, compiles the host/core/plugin, runs Rust and CTest suites, and creates a local validation pair.
-- **Matching v2.0.0 Corresponding Source ZIP.** Follow the [offline rebuild](#rebuild-the-corresponding-source-without-network-access). This archive already includes prepared sources and vendored Rust dependencies.
+- **Matching v2.1.0 Corresponding Source ZIP.** Follow the [offline rebuild](#rebuild-the-corresponding-source-without-network-access). This archive already includes prepared sources and vendored Rust dependencies.
 
 ## Toolchain and dependencies
 
@@ -30,13 +30,13 @@ if ($LASTEXITCODE) { throw 'Validation failed' }
 Get-Content "$work/dist/SHA256SUMS.txt"
 ~~~
 
-Default runs use the working files on top of `HEAD` and label both ZIPs `v2.0.0-validation`. For offline builds add `--cache PATH` pointing to a directory containing `vodka-upstream.zip` and `4PlayersCoop-v1.1.0-Corresponding-Source.zip` and set `CARGO_HOME` to a populated Cargo cache. Changed archive bytes fail closed. Review upstream changes and `REVIEWED_DEPS_FINGERPRINT` in `scripts/stage.py` together before updating either.
+Default runs use the working files on top of `HEAD` and label both ZIPs `v2.1.0-validation`. For offline builds add `--cache PATH` pointing to a directory containing `vodka-upstream.zip` and `4PlayersCoop-v1.1.0-Corresponding-Source.zip` and set `CARGO_HOME` to a populated Cargo cache. Changed archive bytes fail closed. Review upstream changes and `REVIEWED_DEPS_FINGERPRINT` in `scripts/stage.py` together before updating either.
 
 The pipeline checks all patches in reverse, validates ScriptHook ABI 1.8, and locks all prepared dependencies by path and content. Cargo vendors the locked crates and compiles frozen with `-C target-cpu=x86-64-v3`, fat LTO, single codegen unit, path remapping, and a fresh home/target directory. CMake builds `shvi_core.dll` and `story_probe.asi` against the same patched SDK with disconnected FetchContent. Do not commit EXE, DLL, or ASI files.
 
 ## Rebuild the corresponding source without network access
 
-Extract the entire `4PlayersCoop-v2.0.0-Corresponding-Source.zip` to a new directory. From its root verify its manifest, map an unused drive (example `Z:`), and run the same build and tests. Keep `.cargo/config.toml` and `source/vendor` intact.
+Extract the entire `4PlayersCoop-v2.1.0-Corresponding-Source.zip` to a new directory. From its root verify its manifest, map an unused drive (example `Z:`), and run the same build and tests. Keep `.cargo/config.toml` and `source/vendor` intact.
 
 ~~~powershell
 Get-Content SHA256SUMS.txt | ForEach-Object {
@@ -90,8 +90,8 @@ Final mode requires a clean `HEAD` strictly descended from `BASE` and reads file
 
 | Archive | Additional contents |
 | --- | --- |
-| `4PlayersCoop-v2.0.0-Windows-x64.zip` | The freshly built `vodka-coop.exe`, `shvi_core.dll`, and `story_probe.asi` |
-| `4PlayersCoop-v2.0.0-Corresponding-Source.zip` | Prepared source trees, patches, SDK, vendored Cargo dependencies, build and packaging scripts, tests, and input hashes |
+| `4PlayersCoop-v2.1.0-Windows-x64.zip` | The freshly built `vodka-coop.exe`, `shvi_core.dll`, and `story_probe.asi` |
+| `4PlayersCoop-v2.1.0-Corresponding-Source.zip` | Prepared source trees, patches, SDK, vendored Cargo dependencies, build and packaging scripts, tests, and input hashes |
 
 ## Verify correspondence and distribute
 

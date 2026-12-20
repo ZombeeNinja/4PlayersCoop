@@ -6,6 +6,10 @@ All notable changes to 4PlayersCoop are documented here, following [Keep a Chang
 
 ### Added
 
+- **Tap LB / L1 to pick up** the gun shown on screen (also from P1's trunk), as in the game. B / Circle is only for fighting now; with nothing on offer the tap still goes to the next weapon. The keyboard keeps E.
+- **Drop a gun**: hold LB / L1 for the weapon wheel, point at a gun and press B / Circle. It lands in front with its rounds and anybody can pick it up.
+- **Car weapon picker test**: drivers can also hold X / Square for the weapon wheel (tap for the next gun), next to D-pad right. In a car the wheel and the tap list guns only.
+- **Merged v2.1.0** from GitHub where it does not overlap this build: menu shortcut presets (`menu_shortcut`, P1 page; default stays RB / R1 + D-pad Left, L3 + R3 no longer opens the menu unless chosen), smoother coasting and braking for P2-P4 drivers, and a driver who chose a passenger seat no longer keeping the wheel reserved. Its own drive-by, passenger aim and weapon arsenal were left out: this build already has its own. Controller rumble for drivers needs a full VODKA build and is not in test zips.
 - **Throws fly in a real arc**: the mod moves the thrown thing along the line drawn while aiming, with bounces off walls and the ground. Before, the game's physics dropped it in front of the thrower. No aim help and no lock-on while holding something to throw.
 - **Throwing animation** (experimental, `throw_animation`): the game is asked to do the throw itself first; when nothing leaves the hand the mod throws as above, without an animation.
 - **Explosions by P2-P4 are a crime** of their own (two stars), noticed from farther away than shots.
@@ -184,6 +188,54 @@ All notable changes to 4PlayersCoop are documented here, following [Keep a Chang
 
 - **P1 last stand (`p1_last_stand`, default `on`)**: while any of P2–P4 is alive, P1 goes down instead of dying, so the game never shows WASTED. A downed P1 is protected (`SET_ENTITY_INVINCIBLE`) and frozen. Dynamic Camera drops P1 from the framing and follows the living players, turning itself on if it was off. The next living player (lowest slot) gets the camera look input. P1 is revived by a teammate standing within 2.5 m for 3 seconds, by **Revive P1** on the P1 menu page, or after 5 seconds with Auto revive. If the whole team goes down, P1 is released to the game's normal death flow. A fatal one-shot is caught with `RESURRECT_PED` when possible.
 - **NPC aggro sharing (`npc_aggro`, default `on`)**: every 0.5 s, NPCs that are in combat (`IS_PED_IN_COMBAT`) and hostile to the co-op group (`GET_RELATIONSHIP_BETWEEN_PEDS` dislike/hate) are pointed at the nearest living co-op player (`REGISTER_TARGET` + `TASK_COMBAT_PED`). Hysteresis and a per-NPC cooldown stop targets from flickering. `GET_CURRENT_TARGET_FOR_PED` is deliberately avoided: it faults on ordinary NPCs while holding the script lock, which freezes the game. Aggro sharing switches itself off if any of its native calls fails. NPCs aimed at a downed P1 or a dead teammate switch to someone still standing.
+
+## [2.1.0]
+
+Stable release for VODKA v0.7.3. Includes the gameplay changes tested in v2.0.3-beta and v2.0.4.
+
+### Added
+
+- Drive-by shooting, weapon cycling and shared-vehicle rumble for P2–P4 drivers, plus assisted aiming for P1 passengers.
+- Controller shortcut for Dynamic Camera and six menu shortcut presets. P2–P4 keep previous weapons when receiving new ones.
+
+### Fixed
+
+- Improved coasting, braking, reboarding, on-foot turns and targeting. Drivers retain camera control while P1 aims or uses the 2D phone.
+- Reduced repeated aiming tasks and prevented stale cleanup after seat changes to lower crash risk.
+
+## [2.0.4]
+
+Beta for VODKA v0.7.3. The stable release at the time was v2.0.2.
+
+### Fixed
+
+- P2–P4 retain camera control while driving, including when P1 carries a throwable. P1 can still aim from a passenger seat.
+- Releasing the accelerator keeps the car on course. Braking uses vehicle speed to avoid switching into reverse too early.
+- Reduced a recurring crash risk during co-op combat by avoiding repeated aim tasks on foot and in vehicles. Changing seats now discards pending aim cleanup from the previous seat.
+
+## [2.0.3-beta]
+
+> **Pre-release testing build:** Community preview toward `v2.1.0`. `v2.0.2` was the stable release during testing.
+
+### Added
+
+- **Controller Dynamic Camera toggle (`LB/L1 + R3`)**: toggle Dynamic Camera directly from any controller without opening the Co-op Menu.
+- **Configurable Menu shortcut (`Menu shortcut` in F8 menu / `menu_shortcut` in `coop.ini`)**: six presets (`LB/L1 + D-pad Left` [new default, avoids GTA VI focus meter `L3+R3` and VISE's `RB/R1 + D-pad Left`], `RB/R1 + D-pad Left`, `LB/L1 + D-pad Down`, `RB/R1 + R3`, `L3 + R3`, and `Keyboard (F8)`).
+- **Driver drive-by shooting for P2–P4**: hold `LB/L1` (or `RMB` on keyboard) to aim with the auto-aim reticle, press `RB/R1` or `B/Circle` while aiming (or `LMB`/`G` on keyboard) to fire with real finite ammunition & reload tracking when Infinite Ammo is off, and press `X/Square` (`Tab` on keyboard) to cycle firearms.
+- **Persistent multi-weapon clone arsenal**: granting additional weapons/loadouts to P2–P4 from the menu now accumulates them instead of erasing the previous weapon.
+- **Assisted auto-aim for P1 passenger**: when a clone (P2–P4) drives a shared vehicle, P1 uses the same auto-aim + reticle system as P2–P4 (while keeping throwables like C4 native and preserving P1's weapon wheel when holding `LB/L1` or `Tab`), keeping camera control with the driver.
+- **Shared-vehicle driver rumble (`vodka-v0.7.3-coop.patch`)**: mirrors native vehicle vibration (`motor_targets`) to the clone driver's controller (XInput or PlayStation HID) while driving a shared vehicle with P1.
+
+### Fixed
+
+- **Re-boarding shared vehicle bug (`v2.0.2`)**: fixed P2–P4 getting placed in the back seat (or conflicting with `exclusiveDriver`) when exiting the driver seat with P1 as passenger and re-boarding the empty driver seat.
+- **Driver camera control when P1 opens the phone in a shared vehicle**: cuts native look routing so P2's right stick no longer moves P1's 3D phone, and adds right-stick/mouse orbit + Look Behind (`R3`) directly to the phone chase camera.
+- **Auto-aim accuracy on prone, crouching, and seated targets**: resolves real torso bones for all human NPCs (and head bone `SKEL_Head` for targets seated inside vehicles), excludes occupants of the shooter's own vehicle, and prioritizes nearby on-foot pedestrians over passing traffic.
+- **P2–P4 on-foot reversal responsiveness**: tightened walk-task refresh to `35 ms` with direct straight-walk heading on sharp reversals (`> 1.2 rad`).
+
+### Known limitations (beta)
+
+- While P1 sits as a passenger and a clone drives, GTA VI's native passenger camera may still zoom slightly at low speeds, and P1 does not play the lean-out arm animation while native drive-by controls are suppressed.
 
 ## [2.0.2]
 

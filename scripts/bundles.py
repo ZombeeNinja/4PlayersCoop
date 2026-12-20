@@ -10,7 +10,8 @@ from stage import digest
 
 COMMON = """Play-Coop.cmd README.md CONTROLS.md BUILD.md CONTRIBUTING.md CHANGELOG.md LICENSE THIRD_PARTY_NOTICES.md
 scripts/launch-coop.ps1 runtime/shvi/coop.ini runtime/shvi/natives/1794606036.json
-docs/GTAVI-Coop-Image1.jpg docs/GTAVI-Coop-Image2.jpg docs/GTAVI-Coop-Image3.jpg""".split()
+docs/GTAVI-Coop-Image1.jpg docs/GTAVI-Coop-Image2.jpg docs/GTAVI-Coop-Image3.jpg
+docs/GTAVI-Coop-Image4.jpg docs/GTAVI-Coop-Image5.jpg docs/GTAVI-Coop-Image6.jpg""".split()
 COMMON += [f'runtime/shvi/coop_icons/{name}.tga' for name in
            '''unarmed pistol smg rifle shotgun mg sniper melee thrown heavy other
            ak_rifle anti_materiel bat belt_fed bullpup_rifle bullpup_smg classic_rifle cleaver

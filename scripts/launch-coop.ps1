@@ -192,8 +192,8 @@ if ($config -and $config.launch -and $config.launch.streamBudget) {
 $arguments += '--'
 if ($skipIntro) { $arguments += '-skipToIIS' }
 
-Write-Host '4PlayersCoop v2.0.0 for VODKA v0.7.3 (by @vyksav)'
-Write-Host 'Open Co-op Menu in-game: F8 (Keyboard) | RB/R1 + D-Pad Left or L3 + R3 (Controller)'
+Write-Host "4PlayersCoop $($provenance.version) for VODKA v0.7.3 (by @vyksav)"
+Write-Host 'Open Co-op Menu in-game with F8 or LB/L1 + D-pad Left (default controller shortcut)'
 Write-Host "Game:   $title ($console)"
 Write-Host "Data:   $dataDir"
 Write-Host "Logs:   $log.out.log / $log.err.log"

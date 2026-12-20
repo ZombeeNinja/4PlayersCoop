@@ -200,7 +200,7 @@ new file mode 100644
 index 0000000..919f0ff
 --- /dev/null
 +++ b/crates/larp-hle/src/modules/gameinput/coop_input.rs
-@@ -0,0 +1,167 @@
+@@ -0,0 +1,173 @@
 +//! In-process input page shared with the co-op plugin. The host owns the
 +//! hardware snapshot and the plugin chooses which source the title sees.
 +
@@ -255,12 +255,14 @@ index 0000000..919f0ff
 +    connected: AtomicU32,
 +    pads: [PadReading; PADS],
 +    camera_route: AtomicU32,
++    passenger_combat: AtomicU32,
 +}
 +
 +const _: () = {
 +    assert!(std::mem::size_of::<Page>() == 96);
 +    assert!(std::mem::offset_of!(Page, pads) == 24);
 +    assert!(std::mem::offset_of!(Page, camera_route) == 88);
++    assert!(std::mem::offset_of!(Page, passenger_combat) == 92);
 +};
 +
 +static PAGE: LazyLock<Option<&'static Page>> = LazyLock::new(map);
@@ -297,6 +299,10 @@ index 0000000..919f0ff
 +
 +pub(super) fn camera_route() -> Option<Route> {
 +    Route::decode((*PAGE)?.camera_route.load(Ordering::Acquire))
++}
++
++pub(super) fn passenger_combat() -> bool {
++    (*PAGE).is_some_and(|page| page.passenger_combat.load(Ordering::Acquire) != 0)
 +}
 +
 +pub(super) fn effective_camera_route() -> Option<Route> {
@@ -427,7 +433,7 @@ diff --git a/crates/larp-hle/src/modules/gameinput.rs b/crates/larp-hle/src/modu
 index cc3769c..9c98f3a 100644
 --- a/crates/larp-hle/src/modules/gameinput.rs
 +++ b/crates/larp-hle/src/modules/gameinput.rs
-@@ -31,7 +31,132 @@ use super::xasync::{E_INVALIDARG, E_NOTIMPL};
+@@ -31,7 +31,155 @@ use super::xasync::{E_INVALIDARG, E_NOTIMPL};
  use super::xgameruntime::{HRESULT, S_OK};
  use crate::{HleExport, HleModule};
  
@@ -476,7 +482,7 @@ index cc3769c..9c98f3a 100644
 +    }
 +
 +    fn route(&self, pads: &mut [Option<PadState>; PADS], route: Option<coop_input::Route>,
-+             targets: &mut Vec<MotorTarget>) {
++             cam_route: Option<coop_input::Route>, targets: &mut Vec<MotorTarget>) {
 +        use coop_input::Route;
 +        targets.clear();
 +        let target = match route {
@@ -485,6 +491,12 @@ index cc3769c..9c98f3a 100644
 +            None => self.0.iter().flatten().copied().next(),
 +        };
 +        targets.extend(target);
++        if let Some(Route::Controller(slot)) = cam_route
++            && let Some(driver) = self.0[slot]
++            && !targets.contains(&driver)
++        {
++            targets.push(driver);
++        }
 +        if let Some(route) = route {
 +            route.apply(pads);
 +        }
@@ -498,7 +510,7 @@ index cc3769c..9c98f3a 100644
 +    let mut pads = slots.sample(&[None; PADS], &[(42, a)]);
 +    assert_eq!(pads, [Some(a), None, None, None]);
 +    let mut targets = Vec::new();
-+    slots.route(&mut pads, Some(coop_input::Route::Keyboard), &mut targets);
++    slots.route(&mut pads, Some(coop_input::Route::Keyboard), None, &mut targets);
 +    assert_eq!(joined_input(playstation::Mode::Both, &pads, None), PadState::default());
 +    assert!(targets.is_empty());
 +}
@@ -523,7 +535,7 @@ index cc3769c..9c98f3a 100644
 +        (Keyboard, PadState::default(), None),
 +    ] {
 +        let mut pads = both;
-+        slots.route(&mut pads, Some(route), &mut targets);
++        slots.route(&mut pads, Some(route), None, &mut targets);
 +        assert_eq!(joined_input(playstation::Mode::Both, &pads, None), expected);
 +        assert_eq!(targets, motor.into_iter().collect::<Vec<_>>());
 +    }
@@ -531,9 +543,26 @@ index cc3769c..9c98f3a 100644
 +    assert_eq!(slots.sample(&empty, &[(57, b), (77, a)]), both);
 +    let mut mixed = slots.sample(&[None, None, Some(a), None], &[(57, b)]);
 +    assert_eq!(mixed, both);
-+    slots.route(&mut mixed, Some(Controller(0)), &mut targets);
++    slots.route(&mut mixed, Some(Controller(0)), None, &mut targets);
 +    assert_eq!(targets, [Host(2)]);
 +    assert_eq!(mixed, [Some(a), None, None, None]);
++}
++
++#[test]
++fn coop_mirrors_vehicle_rumble_to_the_driver() {
++    use coop_input::Route::*;
++    use MotorTarget::*;
++    let slots = CoopSlots([Some(Host(2)), Some(Hid(42)), None, None]);
++    let mut pads = [None; PADS];
++    let mut targets = Vec::new();
++    slots.route(&mut pads, Some(Controller(0)), Some(Controller(1)), &mut targets);
++    assert_eq!(targets, [Host(2), Hid(42)]);
++    slots.route(&mut pads, Some(Keyboard), Some(Controller(1)), &mut targets);
++    assert_eq!(targets, [Hid(42)]);
++    slots.route(&mut pads, Some(Controller(0)), Some(Controller(0)), &mut targets);
++    assert_eq!(targets, [Host(2)]);
++    slots.route(&mut pads, Some(Keyboard), Some(Controller(2)), &mut targets);
++    assert!(targets.is_empty());
 +}
 +
 +#[cfg(windows)]
@@ -560,7 +589,7 @@ index cc3769c..9c98f3a 100644
  mod haptics;
  pub(crate) mod menumouse;
  pub mod mnk;
-@@ -1561,9 +1686,133 @@ struct Slot {
+@@ -1561,9 +1709,133 @@ struct Slot {
      history: VecDeque<Ref>,
  }
  
@@ -694,7 +723,7 @@ index cc3769c..9c98f3a 100644
      callbacks: Vec<Registration>,
      /// Asynchronous enumerations, delivered by the next poll.
      pending: Vec<Event>,
-@@ -1619,6 +1868,7 @@ impl Hub {
+@@ -1619,6 +1891,7 @@ impl Hub {
              state: Mutex::new(State {
                  slots: Default::default(),
                  taps: Default::default(),
@@ -702,7 +731,7 @@ index cc3769c..9c98f3a 100644
                  callbacks: Vec::new(),
                  pending: Vec::new(),
                  running: Vec::new(),
-@@ -1642,13 +1892,14 @@ impl Hub {
+@@ -1642,13 +1915,14 @@ impl Hub {
          larp_gpu::queue::on_present(stats::presented);
          let mut auto = AutoHid::default();
          let mut reports = Vec::new();
@@ -719,7 +748,7 @@ index cc3769c..9c98f3a 100644
              }
          });
          std::thread::spawn(move || {
-@@ -1691,10 +1942,12 @@ impl Hub {
+@@ -1691,10 +1965,12 @@ impl Hub {
      }
  
      /// Reads the host once; device callbacks run on the calling thread.
@@ -735,7 +764,7 @@ index cc3769c..9c98f3a 100644
              let asked = Instant::now();
              let mut source = lock(&self.source);
              let wait = asked.elapsed();
-@@ -1710,6 +1963,46 @@ impl Hub {
+@@ -1710,6 +1986,46 @@ impl Hub {
              (pads, host_ids, ps_slots, keys, scripted, script_b)
          };
          auto.sample_into(mode, &pads, &ps_slots, reports, playstation::pads_into);
@@ -782,13 +811,13 @@ index cc3769c..9c98f3a 100644
          {
              let mut targets = lock(&self.motor_targets);
              if mode == playstation::Mode::Native {
-@@ -1719,11 +2012,17 @@ impl Hub {
+@@ -1719,11 +2035,17 @@ impl Hub {
                      tracing::info!(active, "native PlayStation input");
                  }
              }
 -            auto.motor_targets(mode, &pads, reports, &mut targets);
 +            if coop {
-+                slots.route(&mut pads, route, &mut targets);
++                slots.route(&mut pads, route, cam_route, &mut targets);
 +            } else {
 +                auto.motor_targets(mode, &pads, reports, &mut targets);
 +            }
@@ -802,7 +831,7 @@ index cc3769c..9c98f3a 100644
          let hid = reports.first().copied();
          let hid_ps_pad = hid.map(|(_, pad)| pad);
          let activity = select_host_pads(mode, &mut pads, activity, hid_ps_pad);
-@@ -1745,7 +2044,8 @@ impl Hub {
+@@ -1745,7 +2067,8 @@ impl Hub {
              Default::default()
          };
          let (pad, keys) = menu_input(host_pad, perf_key(keys), back);
@@ -812,7 +841,7 @@ index cc3769c..9c98f3a 100644
          stats::polled();
          self.deliver(events);
      }
-@@ -1788,7 +2088,15 @@ impl Hub {
+@@ -1788,7 +2111,15 @@ impl Hub {
  impl State {
      /// A poll's state for the two devices: `pad` the host's pads joined,
      /// `keys` the keyboard's.
@@ -829,7 +858,7 @@ index cc3769c..9c98f3a 100644
          let now = now();
          let mut events = std::mem::take(&mut self.pending);
          // One hold decision covers the whole poll. Keep sampling the mouse to
-@@ -1796,21 +2104,70 @@ impl State {
+@@ -1796,21 +2127,77 @@ impl State {
          // the layer compiles pipelines, even on the last poll of the hold.
          let holding = larp_gpu::pipeline::holding_input();
          let (pad, keys) = if holding { (PadState::default(), Vec::new()) } else { (pad, keys) };
@@ -891,6 +920,13 @@ index cc3769c..9c98f3a 100644
 +        let mut gameplay = with_keys(pad, &typed);
 +        let mut keys = keys;
 +        if coop {
++            if !title_paused && coop_input::passenger_combat() {
++                // Raw inputs remain available to the plugin. Only the title's
++                // synthetic and physical trigger inputs are suppressed.
++                gameplay.left_trigger = 0.0;
++                gameplay.right_trigger = 0.0;
++                keys.retain(|key| !matches!(key.virtual_key, 0x01 | 0x02));
++            }
 +            if !allow_kb_full && !holding && !coop_menu {
 +                gameplay.buttons |= kb_pause_button(&raw_keys);
 +            }

@@ -962,6 +962,49 @@ void test_friendly_fire_aim() {
     skinCandidates.clear();
 }
 
+void test_controller_shortcuts() {
+    using namespace coop_shortcuts;
+    const std::array<std::uint16_t, 5> xbox{
+        kXInputLeftShoulder | kXInputDpadLeft, kXInputRightShoulder | kXInputDpadLeft,
+        kXInputLeftShoulder | kXInputDpadDown, kXInputRightShoulder | kXInputRightThumb,
+        kXInputLeftThumb | kXInputRightThumb
+    };
+    const unsigned psButtons[]{1u << 4, 1u << 5, 1u << 4, (1u << 5) | (1u << 11), (1u << 10) | (1u << 11)};
+    const unsigned psPov[]{27000, 27000, 18000, 0xffff, 0xffff};
+    const auto dir = std::filesystem::current_path() / ("shortcuts-regression-" + std::to_string(now_ms()));
+    expect(std::filesystem::create_directory(dir), "Create isolated shortcut preferences.");
+    const auto path = dir / "coop.ini";
+    std::ofstream(path) << "friendly_fire = on\n";
+    expect(parse(load_coop_setting(path, setting)) == Menu::RbLeft && parse("invalid") == Menu::RbLeft,
+           "Missing and invalid menu shortcut settings keep RB/R1 + D-pad Left.");
+    auto mode = Menu::LbLeft;
+    for (std::size_t i = 0; i < presets.size(); ++i, mode = next(mode)) {
+        expect(save_coop_setting(path, setting, preset(mode).key) &&
+               parse(load_coop_setting(path, setting)) == mode && coop_setting_is(path, "friendly_fire", "on"),
+               "Every shortcut round-trips without changing unrelated settings.");
+        for (std::size_t j = 0; j < xbox.size(); ++j) {
+            XInputState pads[4]{};
+            const bool connected[4]{true};
+            WinMmPadInfo winmm[kMaxWinMmPads]{};
+            pads[0].Gamepad.wButtons = xbox[j];
+            GamepadMenuPoller xboxPoll;
+            expect(xboxPoll.poll(pads, connected, winmm, 1000, true, mode).toggleMenu == (i == j) &&
+                   !xboxPoll.poll(pads, connected, winmm, 1050, true, mode).toggleMenu,
+                   "Only the selected Xbox combo toggles the menu, on its rising edge.");
+            const bool none[4]{};
+            winmm[0].connected = true;
+            winmm[0].state.dwButtons = psButtons[j];
+            winmm[0].state.dwPOV = psPov[j];
+            GamepadMenuPoller psPoll;
+            expect(psPoll.poll(pads, none, winmm, 1000, true, mode).toggleMenu == (i == j) &&
+                   !psPoll.poll(pads, none, winmm, 1050, true, mode).toggleMenu,
+                   "Only the selected PlayStation combo toggles the menu, on its rising edge.");
+        }
+    }
+    std::filesystem::remove(path);
+    std::filesystem::remove(dir);
+}
+
 void test_phone_camera() {
     using namespace coop_phone;
     using shvi::ui::Action;
@@ -2123,6 +2166,34 @@ void test_exclusive_driver_guard() {
         expect(firstStep < 0.0f && firstStep > -0.10f &&
                std::fabs(returnStep - (-0.4f)) > std::fabs(firstStep),
                "Steering rate-limits sudden key/stick inputs and returns to center faster than it turns in.");
+        for (const auto& [previous, next] : {std::pair{34, 9}, std::pair{9, 0}, std::pair{34, 0}}) {
+            const bool released = driver_released_throttle(previous, next);
+            expect(released && step_vehicle_steer(-0.4f, 0.0f, 0.016f, released) == 0.0f &&
+                   step_vehicle_steer(0.4f, 0.0f, 0.016f, released) == 0.0f,
+                   "Letting off the throttle with the stick centred drops leftover steering.");
+            expect(step_vehicle_steer(0.0f, -0.68f, 0.016f, released) == firstStep,
+                   "Steering input keeps its smoothing through a throttle release.");
+        }
+        expect(!driver_released_throttle(34, 34) && !driver_released_throttle(9, 34) &&
+               !driver_released_throttle(34, 24),
+               "Refresh, acceleration and braking do not reset the steering.");
+    }
+    {
+        DriverSpeed speed;
+        const Vec3 nose{0.0f, 1.0f, 0.0f};
+        const Vec3 first{0.0f, 0.0f, 0.0f};
+        const Vec3 next{0.0f, 3.1f, 0.0f};
+        expect(speed.sample(nose, Vec3{4.0f, 31.0f, 2.0f}, first, 1000) == 31.0f &&
+               speed.sample(nose, std::nullopt, first, 1081) == 31.0f &&
+               std::fabs(speed.sample(nose, std::nullopt, next, 1100) - 31.0f) < 0.001f,
+               "A repeated physics position keeps the forward speed.");
+        expect(speed.sample(nose, std::nullopt, next, 1620) > 1.5f &&
+               speed.sample(nose, std::nullopt, next, 1739) > 1.5f &&
+               speed.sample(nose, std::nullopt, next, 1740) == 0.0f,
+               "Only repeated still samples count as stopped.");
+        expect(speed.sample(nose, Vec3{4.0f, -2.0f, 1.0f}, next, 1760) == -2.0f &&
+               speed.sample(nose, Vec3{}, next, 1780) == 0.0f,
+               "The car's own velocity gives signed speed and a real stop at once.");
     }
     expect(desired_walk_pace(0.10f, false, false) < 0.50f &&
            desired_walk_pace(1.0f, false, false) == 1.0f &&
@@ -2929,6 +3000,7 @@ int main(int argc, char** argv) {
     test_team_aim_pose();
     test_friendly_fire_menu();
     test_phone_camera();
+    test_controller_shortcuts();
     test_health_bars();
     test_lob_and_melee();
     test_witnesses();
@@ -3007,9 +3079,13 @@ int main(int argc, char** argv) {
            boarding.observe(101650, {}, false, true, false) == Outcome::FallbackSeat &&
            boarding.observe(101700, car, true, true, false) == Outcome::Seated && !boarding.pending(),
            "One fallback may confirm the requested passenger seat.");
-    expect(!refresh_driver_idle(true, 0, 1000, 1219) && refresh_driver_idle(true, 0, 1000, 1220) &&
-           !refresh_driver_idle(true, 9, 1000, 1400) && !refresh_driver_idle(false, 0, 1000, 1500),
-           "Refresh only protected idle drivers.");
+    for (const int action : {0, 6, 9, 24, 28, 34}) {
+        expect(!refresh_driver_task(action, action, 1000, 1549) && refresh_driver_task(action, action, 1000, 1550),
+               "Renew each held driving task at 550 ms.");
+    }
+    expect(refresh_driver_task(-1, 0, 0, 100) && refresh_driver_task(34, 0, 1000, 1001) &&
+           refresh_driver_task(0, 24, 1000, 1001) && kDriveTaskDurationMs > kDriveTaskRefreshMs,
+           "Driving changes apply at once and the task is renewed before it runs out.");
     test_exclusive_driver_guard();
     const Ref seatProtagonist{77, 0};
     expect(choose_vehicle_seat(car, true, {}, seatProtagonist, clones, actor, 100) == -1,
@@ -3266,7 +3342,7 @@ int main(int argc, char** argv) {
     menuPads[0].Gamepad = menuPad;
     const bool menuConn[4]{true, false, false, false};
     const auto ev1 = poller.poll(menuPads, menuConn, joy, 1000);
-    expect(ev1.toggleMenu && ev1.up && ev1.back, "L3+R3 must toggle menu and D-pad/B must trigger edge events.");
+    expect(!ev1.toggleMenu && ev1.up && ev1.back, "The default ignores L3+R3 and keeps D-pad/B edge events.");
     const auto ev2 = poller.poll(menuPads, menuConn, joy, 1050);
     expect(!ev2.toggleMenu && !ev2.up && !ev2.back, "Held menu buttons must not immediately repeat.");
     const auto ev3 = poller.poll(menuPads, menuConn, joy, 1350);

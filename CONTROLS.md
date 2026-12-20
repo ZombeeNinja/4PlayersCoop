@@ -17,11 +17,13 @@ P1 is the native Story Mode protagonist. P2, P3 and P4 are co-op characters with
 
 | Action | Keyboard | Xbox | PlayStation |
 | --- | --- | --- | --- |
-| Open or close | F8 | RB + D-pad Left or L3 + R3 | R1 + D-pad Left or L3 + R3 |
+| Open or close | F8 | RB + D-pad Left (default) | R1 + D-pad Left (default) |
 | Move up or down | Up / Down arrows | D-pad | D-pad |
 | Select or change a setting | Enter | A | Cross |
 | Back or close at root | Backspace | B | Circle |
 | Browse highlighted NPCs (Beta picker) | Left / Right arrows | D-pad Left / Right | D-pad Left / Right |
+
+**Menu shortcut** (P1 page, `menu_shortcut` in `coop.ini`) picks the controller buttons: RB/R1 + D-pad Left (default), LB/L1 + D-pad Left, LB/L1 + D-pad Down, RB/R1 + R3, L3 + R3, or keyboard only. F8 always works.
 
 Movement stays live while the Co-op menu is open. Use the arrow keys or D-pad for navigation and WASD or the left stick for movement. Close the menu to restore buttons shared with navigation. **Testing** can temporarily transfer P1's controls.
 
@@ -84,8 +86,10 @@ Toggle **Dynamic camera** in the menu or press **F6** / **Ctrl+6**. On foot, wit
 | Aim / fire | LT / RT | L2 / R2 |
 | Free aim (laser) / back to lock-on | Click R3 | Click R3 |
 | Switch targets while aiming | Flick right stick | Flick right stick |
-| Cycle weapon | LB | L1 |
-| Punch or hit someone within reach (else pick up) | B, or RT without a gun | Circle, or R2 without a gun |
+| Pick up the gun shown on screen (also from P1's trunk) | Tap LB | Tap L1 |
+| Cycle weapon (nothing on offer) / weapon wheel | Tap LB / hold LB | Tap L1 / hold L1 |
+| Drop the gun picked in the weapon wheel | B while holding LB | Circle while holding L1 |
+| Punch or hit someone within reach | B, or RT without a gun | Circle, or R2 without a gun |
 | Throw a grenade (aim first) | RT | R2 |
 | Talk to the person, or use the spot, marked on screen | D-pad right | D-pad right |
 | Set off sticky bombs (while aiming) | B | Circle |
@@ -99,7 +103,7 @@ Aim to acquire an eligible human target. The lock stays on that target while val
 
 Tap **Q** for the previous target or **E** for the next. Release the key before switching again. On a controller, flick the right stick left or right and return it to center between switches. **Only P1 with Dynamic Camera** uses the shoulder buttons to switch targets. For P2–P4, LB / L1 cycles weapons even while aiming.
 
-**Free aim:** click **R3** (P1 with Dynamic Camera: R3, or middle mouse on keyboard) to swap lock-on for a free-aim laser in your player colour. The right stick swings it (up/down tilts), and it stops at whatever is in the line of sight, so you can shoot cars, objects or anything else. Click R3 again to go back to lock-on. Your choice is remembered. With lock-on, the laser also takes over when your target goes down, until you lower the gun. L3 + R3 together still opens the menu.
+**Free aim:** click **R3** (P1 with Dynamic Camera: R3, or middle mouse on keyboard) to swap lock-on for a free-aim laser in your player colour. The right stick swings it (up/down tilts), and it stops at whatever is in the line of sight, so you can shoot cars, objects or anything else. Click R3 again to go back to lock-on. Your choice is remembered. With lock-on, the laser also takes over when your target goes down, until you lower the gun.
 
 **Reviving:** crouch next to a downed player for 3 seconds (P2–P4 click L3; P1 uses the game's own crouch). Set `revive_crouch = off` in `coop.ini` to revive by just standing close.
 
@@ -131,7 +135,7 @@ P2–P4 can switch on foot or as passengers with either camera. During a close a
 
 P1 sounds the horn the same way (`L3`, or `H` as a passenger); at the wheel with the keyboard P1 uses the game's own horn key.
 
-As a passenger, use your normal aim, fire, target switching and weapon cycling inputs. While aiming, the left stick (P1 on keyboard: `WASD`) points the gun around the car: up is ahead, down is behind; the right stick does the fine work. Hold `LB`/`L1` for the weapon wheel. At the wheel, where `LB`/`L1` aims, the weapon wheel is on D-pad right (`L` on keyboard for the next weapon). Drivers use the triggers for pedals.
+As a passenger, use your normal aim, fire, target switching and weapon cycling inputs. While aiming, the left stick (P1 on keyboard: `WASD`) points the gun around the car: up is ahead, down is behind; the right stick does the fine work. Hold `LB`/`L1` for the weapon wheel. At the wheel, where `LB`/`L1` aims, the weapon wheel is on X / Square or D-pad right: tap for the next gun, hold to choose (`L` on keyboard for the next weapon). In a car the wheel lists guns only. Drivers use the triggers for pedals.
 
 ## Testing
 

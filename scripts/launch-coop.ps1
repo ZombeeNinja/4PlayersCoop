@@ -193,7 +193,7 @@ $arguments += '--'
 if ($skipIntro) { $arguments += '-skipToIIS' }
 
 Write-Host "4PlayersCoop $($provenance.version) for VODKA v0.7.3 (by @vyksav)"
-Write-Host 'Open Co-op Menu in-game with F8 or LB/L1 + D-pad Left (default controller shortcut)'
+Write-Host 'Open Co-op Menu in-game with F8 or RB/R1 + D-pad Left (default controller shortcut)'
 Write-Host "Game:   $title ($console)"
 Write-Host "Data:   $dataDir"
 Write-Host "Logs:   $log.out.log / $log.err.log"

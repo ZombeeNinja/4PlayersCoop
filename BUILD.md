@@ -15,7 +15,7 @@ Use a fresh x64 Developer PowerShell for VS 2022 with MSVC v143, MASM, Windows S
 Ensure MSBuild, CTest, the SDK resource compiler, and the x64 compiler/assembler are on `PATH`. The build script locates DXC in the selected Windows SDK. Pinned source archives in `scripts/upstream.json` are:
 
 - **VODKA v0.7.3** (`skuza-oss/vodka` `bd9b7c28d36625fc541f960445a4099ea6f001ff`), patched with `patches/vodka-v0.7.3-coop.patch`.
-- **Core & SDK trees** (ScriptHook VI, MinHook, Dear ImGui, Zycore, Zydis) extracted from the pinned `4PlayersCoop-v1.1.0-Corresponding-Source.zip` archive, verified in reverse against `patches/minhook-coop.patch` and `patches/scripthook-vi-coop.patch`, and patched with `patches/shvi-idle-overlay.patch`.
+- **Core & SDK trees** (ScriptHook VI, MinHook, Dear ImGui, Zycore, Zydis) extracted from the pinned `4PlayersCoop-v1.1.0-Corresponding-Source.zip` archive, verified in reverse against `patches/minhook-coop.patch` and `patches/scripthook-vi-coop.patch`, and patched with `patches/shvi-idle-overlay.patch` and `patches/shvi-overlay-images.patch`.
 
 See [third-party notices](THIRD_PARTY_NOTICES.md) for full credits and licenses.
 

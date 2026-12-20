@@ -826,3 +826,50 @@ diff --git a/tests/tests.cpp b/tests/tests.cpp
 +    CHECK(!SHVI_API_HAS(&a, native_call_succeeded) && SHVI_API_HAS(&a, script_object_unpin));
      {
          shvi_api old{};
+diff --git a/src/core/invoker.cpp b/src/core/invoker.cpp
+--- a/src/core/invoker.cpp
++++ b/src/core/invoker.cpp
+@@ -3,6 +3,8 @@
+ #include "log.h"
+ 
+ #include <windows.h>
++
++#include <unordered_map>
+ 
+ namespace shvi {
+ namespace {
+@@ -21,6 +23,13 @@
+         return false;
+     }
+ }
++
++// A native that keeps faulting is left alone for a while. Every fault costs milliseconds, and a call made for
++// each person around would otherwise stall the game. A call that is skipped looks like one that faulted.
++struct FaultRun { int count = 0; std::uint64_t sinceMs = 0, restUntilMs = 0; };
++thread_local std::unordered_map<std::uint64_t, FaultRun> t_faultRuns;
++constexpr int kFaultsAllowed = 5;
++constexpr std::uint64_t kFaultWindowMs = 1000, kFaultRestMs = 10000;
+ 
+ }  // namespace
+ 
+@@ -58,10 +67,20 @@
+         ++unresolved_;
+         return ret_;
+     }
++    if (!t_faultRuns.empty())
++        if (const auto run = t_faultRuns.find(hash_); run != t_faultRuns.end() && GetTickCount64() < run->second.restUntilMs)
++            return ret_;
+     if (!CallTargetSeh(&t, &ctx_, fixup_)) {
+         ++faults_;
+         std::memset(ret_, 0, sizeof(ret_));
+         SHVI_LOG("invoker: native 0x%016llX faulted (bad arguments?)", hash_);
++        const std::uint64_t now = GetTickCount64();
++        FaultRun& run = t_faultRuns[hash_];
++        if (now - run.sinceMs > kFaultWindowMs) run = {0, now, 0};
++        if (++run.count >= kFaultsAllowed) {
++            run = {0, now, now + kFaultRestMs};
++            SHVI_LOG("invoker: native 0x%016llX keeps faulting, left alone for %llu s", hash_, kFaultRestMs / 1000);
++        }
+         return ret_;
+     }
+     lastFailed_ = false;

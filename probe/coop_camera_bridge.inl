@@ -82,6 +82,32 @@ struct FrameView {
 };
 thread_local const FrameView* currentFrame = nullptr;
 
+using ResolveEntity = void* (*)(const std::uint64_t*);
+ResolveEntity resolveEntity = nullptr;
+std::atomic<bool> observedAnchor{false};
+
+std::uintptr_t SehAnchorObject(const unsigned long long* ref) {
+    __try {
+        alignas(16) std::uint64_t key[2]{ref[0], ref[1]};
+        return reinterpret_cast<std::uintptr_t>(resolveEntity(key));
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return 0;
+    }
+}
+
+// Straight from the object: a game call from the drawing thread could wait on the scripts.
+bool SehAnchorPosition(std::uintptr_t object, float* out) {
+    __try {
+        const auto at = gta6::ecs::Decode(*reinterpret_cast<const gta6::ecs::PackedPosition*>(object + gta6::ecs::object::kPosition));
+        out[0] = at.x;
+        out[1] = at.y;
+        out[2] = at.z;
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
 void ClearView() {
     hasRequestedView = false;
     hasSceneView = false;
@@ -111,8 +137,13 @@ std::int32_t PublishView(const CoopCameraView* view, CoopCameraView* rendered, b
         }
     }
 
+    const std::uintptr_t anchorObject = view && moving && resolveEntity && (view->anchor[0] || view->anchor[1])
+        ? SehAnchorObject(view->anchor) : 0;
+
     AcquireSRWLockExclusive(&viewLock);
     if (view) {
+        requestedView.anchor[0] = anchorObject;   // from here on: the object itself
+        std::memcpy(requestedView.anchorAt, view->anchorAt, sizeof(requestedView.anchorAt));
         std::memcpy(requestedView.pose, view->pose, sizeof(requestedView.pose));
         requestedView.fovDegrees = view->fovDegrees;
         for (int axis = 0; axis < 3; ++axis)
@@ -236,7 +267,14 @@ void BuildGameplayFrame() {
         LARGE_INTEGER now{};
         if (frequency.QuadPart && QueryPerformanceCounter(&now)) {
             const auto elapsed = static_cast<float>(double(now.QuadPart - sampledAt.QuadPart) / frequency.QuadPart);
-            extrapolate_coop_camera(frame.view, elapsed);
+            float at[3]{};
+            if (frame.view.anchor[0] && SehAnchorPosition(static_cast<std::uintptr_t>(frame.view.anchor[0]), at) &&
+                follow_coop_anchor(frame.view, at, elapsed)) {
+                if (!observedAnchor.exchange(true, std::memory_order_relaxed))
+                    SHVI_LOG("coop camera: the view rides along with the car itself");
+            } else {
+                extrapolate_coop_camera(frame.view, elapsed);
+            }
         }
     }
 

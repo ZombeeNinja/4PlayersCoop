@@ -94,10 +94,18 @@ The menu saves these preferences to `runtime/shvi/coop.ini`. Close the game befo
 | Menu option | Default | Effect |
 | --- | --- | --- |
 | Health Bars | `health_bars = both` | Choose `hud`, `overhead`, `both` or `off`. Tags remain when bars are off. |
-| Ammo Display | `ammo_display = on` | Show total ammo and reload status independently of health bars. |
+| Ammo Display | `ammo_display = on` | Small magazine and reserve counters for P2-P4 under the game's own. |
+| Enemy dot | `target_dot = on` | A red dot on the crosshair when it is on an enemy, white on anybody else. |
 | Friendly Fire | `friendly_fire = off` | Enable teammate damage and co-op targeting with `on`. |
 | Infinite Ammo | `infinite_ammo = off` | Give P2–P4 unlimited reserve with normal reloads using `on`. |
-| P2-P4 Revive | `clone_revive = manual` | Choose **Revive** on the downed player's page or set `auto` for a five-second delay. |
+| P2-P4 Revive | `clone_revive = manual` | Choose **Revive** on the downed player's page or set `auto` for a five-second delay. Also applies to a downed P1. |
+| *(coop.ini only)* | `p1_last_stand = on` | While a teammate is alive, P1 goes **down** instead of dying (no WASTED). The camera frames the living players and the next player (lowest slot) gets the camera look input. Revive P1 by standing next to them for 3 seconds, with **Revive P1** on the P1 menu page, or automatically with `clone_revive = auto`. If the whole team goes down, the game's normal WASTED flow runs. Set `off` for the original behaviour. |
+| *(coop.ini only)* | `p1_down_pose = on` | A downed P1 lies knocked out on the ground until revived. Set `off` to keep P1 standing (frozen) instead. |
+| *(coop.ini only)* | `npc_aggro = on` | Hostile NPCs spread their attacks across the co-op players by distance instead of all targeting P1, and switch away from a downed P1 or a dead teammate. Set `off` to leave NPC targeting to the game. |
+
+| *(coop.ini only)* | `revive_crouch = on` | Revive by crouching next to the downed player (P2–P4: click L3). Set `off` to revive by standing close. |
+
+Any downed player (P1–P4) can be revived by a teammate crouching next to them for 3 seconds; a marker over the downed player shows the countdown or revive progress. When a player strays far enough that the Dynamic camera can no longer keep everyone in frame, a **too far** warning names them. Aiming again always locks the closest threat on screen first, not the target in the direction you last aimed. Click R3 to switch to a free-aim laser for shooting anything that isn't a ped.
 
 ## Controls at a glance
 
@@ -112,6 +120,9 @@ The menu saves these preferences to `runtime/shvi/coop.ini`. Close the game befo
 | Aim / fire | Right / left mouse button | LT / RT or L2 / R2 |
 | Cycle weapon (P2–P4) | Tab | LB / L1 |
 | Switch targets while aiming | Q / E | Flick right stick |
+| Ping who you aim at, or where you are | T | D-pad Up (P2–P4), hold Share / View (P1) |
+| Give ammo to the nearest teammate (P2–P4) | K | D-pad Down |
+| Catch up to P1 (P2–P4, hold) | J | D-pad Left |
 | Enter, carjack NPC, or exit vehicle | F | Y / Triangle |
 | Move passenger to empty driver seat | W (from front passenger seat) | RT / R2 (from front passenger seat) |
 
@@ -123,8 +134,8 @@ See the **[full controls guide](CONTROLS.md)** for P1 camera modes, P2–P4 mapp
 - **Story Characters** depends on your current story progress and some non-protagonist characters may show missing textures in early chapters.
 - **First-person FOV override**: VODKA's custom first-person FOV hook is automatically disabled while 4PlayersCoop is loaded so ScriptHook VI can safely own the shared scene camera. Stock VODKA (`vodka.exe` / `vodka-launcher.exe`) retains it.
 - **Native PlayStation controllers**: when using DualShock 4 or DualSense directly over USB/Bluetooth, avoid running third-party virtual Xbox remappers (such as DS4Windows exposing a duplicate XInput pad) at the same time, or one controller may appear twice. Adaptive trigger/haptic effects remain disabled in co-op for input stability.
-- **P2–P4 scope**: clones implement a focused subset of native actions; police response and wanted levels have no dedicated shared co-op system.
-- **Ammo Display** shows the total for the equipped ammo type rather than a magazine/reserve split and hides when the game cannot report it.
+- **P2–P4 scope**: clones implement a focused subset of native actions; crimes by P2�P4 raise P1's wanted level once somebody who saw them reports it; there is one wanted level for the team.
+- **Ammo Display** shows rounds in the magazine and what is left besides for P2-P4, goes away in cars a few seconds after shooting, and hides when the game cannot report it.
 - **AMD / Intel GPUs**: follows VODKA v0.7.3's GPU support matrix (NVIDIA RTX tested; AMD Radeon RDNA 2+ experimental).
 
 ## Development Roadmap

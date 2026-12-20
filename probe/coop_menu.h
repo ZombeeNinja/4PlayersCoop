@@ -24,7 +24,9 @@ enum class Operation {
     ToggleAppearance, BorrowNearby, BorrowAimed, BorrowQuickNearest, SetCloneCharacter,
     CopyWeaponsToClone, CopyWeaponsToAll, CycleCloneWeapon, SetCloneWeapon,
     ToggleClonePickups, ToggleSharePickups, ToggleFriendlyFire, ToggleCloneRevive, CycleHealthBars, ToggleAmmoDisplay,
-    ToggleInfiniteAmmo, CyclePhoneCamera
+    ToggleInfiniteAmmo, CyclePhoneCamera, ReviveProtagonist, ToggleCameraControl,
+    TogglePassengerLockOn, ToggleControlHints, CycleWeaponText, ToggleTargetDot, CycleAimAssist, CycleAssistPower,
+    TogglePings, ToggleSecondWind, ToggleCallouts, ToggleChallenges, ToggleTeamHeal, ResetStats
 };
 enum class SlotState { Empty, Creating, Waiting, Untracked, Active, Dead, Removing, Failed };
 
@@ -90,11 +92,21 @@ struct View {
     bool aimAvailable = false;
     bool clonePickupsEnabled = true;
     bool sharePickupsEnabled = true;
+    bool cameraShared = false;
+    bool passengerLockOn = true;
+    bool controlHints = true;
+    int weaponText = 1;
+    bool teamPings = true, secondWind = true, callouts = true, challenges = true, teamHeal = true;
+    std::array<std::string, 4> stats{};
+    int assistPower = 1; // 0 normal, 1 strong, 2 max
+    int aimAssist = 0;   // 0 while shooting, 1 always, 2 off
     coop_health::Mode healthBars = coop_health::kDefaultMode;
     bool ammoDisplay = true;
+    bool targetDot = true;
     bool infiniteAmmo = false;
     bool friendlyFireEnabled = false;
     bool autoReviveClones = false;
+    bool protagonistDowned = false;
     bool testingEnabled = false;
     bool testingAvailable = false;
     std::size_t testingTargetIndex = 0;
@@ -106,11 +118,14 @@ struct View {
             phoneCameraMode == other.phoneCameraMode &&
             borrowingEnabled == other.borrowingEnabled && aimAvailable == other.aimAvailable &&
             clonePickupsEnabled == other.clonePickupsEnabled &&
-            sharePickupsEnabled == other.sharePickupsEnabled &&
-            healthBars == other.healthBars && ammoDisplay == other.ammoDisplay &&
+            sharePickupsEnabled == other.sharePickupsEnabled && cameraShared == other.cameraShared &&
+            passengerLockOn == other.passengerLockOn && controlHints == other.controlHints && weaponText == other.weaponText && aimAssist == other.aimAssist && teamPings == other.teamPings && secondWind == other.secondWind &&
+            callouts == other.callouts && challenges == other.challenges && teamHeal == other.teamHeal && stats == other.stats && assistPower == other.assistPower &&
+            healthBars == other.healthBars && ammoDisplay == other.ammoDisplay && targetDot == other.targetDot &&
             infiniteAmmo == other.infiniteAmmo &&
             friendlyFireEnabled == other.friendlyFireEnabled &&
             autoReviveClones == other.autoReviveClones &&
+            protagonistDowned == other.protagonistDowned &&
             testingEnabled == other.testingEnabled && testingAvailable == other.testingAvailable &&
             testingTargetIndex == other.testingTargetIndex &&
             testingTarget == other.testingTarget;
@@ -135,6 +150,10 @@ public:
         menu_ = std::make_unique<shvi::ui::Menu>("4 PLAYERS CO-OP");
         auto& root = menu_->Root();
         auto& protagonist = menu_->AddPage(kPlayerTags[0]);
+        if (view.protagonistDowned) {
+            Button(protagonist, "Revive P1", {Operation::ReviveProtagonist})
+                .Hint("Get P1 back up (a teammate can also stand next to P1 for 3 seconds)");
+        }
         if (view.protagonistDevices.empty()) {
             protagonist.Section("Device assignment requires the co-op input bridge");
         } else {
@@ -148,7 +167,31 @@ public:
                 else devices.Section(device.name);
             }
         }
-        root.Submenu(kPlayerTags[0], protagonist).Tag(view.protagonist, kStatus);
+        if (view.cameraAvailable) {
+            Button(protagonist, "Camera control", {Operation::ToggleCameraControl})
+                .Tag(view.cameraShared ? "Shared" : "P1 only", view.cameraShared ? kTagOn : kTagMuted)
+                .Hint("Shared: every player's right stick turns the Dynamic camera (not while aiming)");
+        }
+        Button(protagonist, "Passenger lock-on", {Operation::TogglePassengerLockOn})
+            .Tag(view.passengerLockOn ? "On" : "Off", view.passengerLockOn ? kTagOn : kTagMuted)
+            .Hint("Riding while a teammate drives: hold aim to lock onto the nearest threat, even behind");
+        Button(protagonist, "Free aim assist", {Operation::CycleAimAssist})
+            .Tag(view.aimAssist == 0 ? "While shooting" : (view.aimAssist == 1 ? "Always" : "Off"), view.aimAssist == 2 ? kTagMuted : kTagOn)
+            .Hint("All players: when the laser slows down over people and is drawn to them");
+        Button(protagonist, "Aim assist strength", {Operation::CycleAssistPower})
+            .Tag(view.assistPower == 0 ? "Normal" : (view.assistPower == 1 ? "Strong" : "Max"), kTagOn)
+            .Hint("All players: how much free aim and the last player standing are helped onto people");
+        Button(protagonist, "Control hints", {Operation::ToggleControlHints})
+            .Tag(view.controlHints ? "On" : "Off", view.controlHints ? kTagOn : kTagMuted)
+            .Hint("P2-P4 controls card and the weapon wheel tip on screen");
+        Button(protagonist, "Enemy dot", {Operation::ToggleTargetDot})
+            .Tag(view.targetDot ? "On" : "Off", view.targetDot ? kTagOn : kTagMuted)
+            .Hint("All players: a red dot on the crosshair when it is on an enemy, white on anybody else");
+        Button(protagonist, "Weapon text size", {Operation::CycleWeaponText})
+            .Tag(view.weaponText == 0 ? "Normal" : (view.weaponText == 1 ? "Large" : "Huge"), kTagOn)
+            .Hint("Pick-up, car trunk and weapon wheel text");
+        if (view.protagonistDowned) root.Submenu(kPlayerTags[0], protagonist).Tag("Down", kTagDowned);
+        else root.Submenu(kPlayerTags[0], protagonist).Tag(view.protagonist, kStatus);
 
         for (std::size_t index = 0; index < view.clones.size(); ++index) {
             const auto& slot = view.clones[index];
@@ -196,8 +239,21 @@ public:
                         .Hint("Copy P1's current weapons to this player");
                     Button(weaponPage, "Cycle weapon", {Operation::CycleCloneWeapon, index})
                         .Hint("Switch to next weapon (in-game: Tab, LB, or L1)");
-                    for (const auto& w : slot.weapons) {
-                        Button(weaponPage, w.name, {Operation::SetCloneWeapon, index, -1, w.hash});
+                    // "Kind: name" goes on a page per kind; anything else stays on this one.
+                    for (std::size_t first = 0; first < slot.weapons.size();) {
+                        const auto& w = slot.weapons[first];
+                        const auto colon = w.name.find(": ");
+                        if (colon == std::string::npos) {
+                            Button(weaponPage, w.name, {Operation::SetCloneWeapon, index, -1, w.hash});
+                            ++first;
+                            continue;
+                        }
+                        const std::string kind = w.name.substr(0, colon + 2);
+                        auto& kindPage = menu_->AddPage(kind.substr(0, colon));
+                        weaponPage.Submenu(kind.substr(0, colon), kindPage);
+                        for (; first < slot.weapons.size() && slot.weapons[first].name.compare(0, kind.size(), kind) == 0; ++first)
+                            Button(kindPage, slot.weapons[first].name.substr(kind.size()),
+                                   {Operation::SetCloneWeapon, index, -1, slot.weapons[first].hash});
                     }
                     auto& skinPage = menu_->AddPage("Story Characters [Beta]");
                     page.Submenu("Story Characters", skinPage)
@@ -302,6 +358,27 @@ public:
             .Tag(view.autoReviveClones ? "Auto" : "Manual", view.autoReviveClones ? kTagOn : kTagMuted)
             .Hint("Auto revives fallen players after 5 seconds");
 
+        auto& extras = menu_->AddPage("Team play");
+        root.Submenu("Team play", extras).Hint("Pings, second wind, kill streaks and team stats");
+        Button(extras, "Team pings", {Operation::TogglePings})
+            .Tag(view.teamPings ? "On" : "Off", view.teamPings ? kTagOn : kTagMuted)
+            .Hint("P2-P4: D-pad up. P1: hold Share / View, or T. Marks who you aim at, or where you are");
+        Button(extras, "Second wind", {Operation::ToggleSecondWind})
+            .Tag(view.secondWind ? "On" : "Off", view.secondWind ? kTagOn : kTagMuted)
+            .Hint("Last player standing: take out 4 attackers to get a teammate back up");
+        Button(extras, "Streaks and fight summary", {Operation::ToggleCallouts})
+            .Tag(view.callouts ? "On" : "Off", view.callouts ? kTagOn : kTagMuted)
+            .Hint("Double kills and the score when a fight is over");
+        Button(extras, "Team challenges", {Operation::ToggleChallenges})
+            .Tag(view.challenges ? "On" : "Off", view.challenges ? kTagOn : kTagMuted)
+            .Hint("Reach the goal in a fight for full health and more ammo. Not in missions");
+        Button(extras, "Recover together", {Operation::ToggleTeamHeal})
+            .Tag(view.teamHeal ? "On" : "Off", view.teamHeal ? kTagOn : kTagMuted)
+            .Hint("Health comes back out of danger: fully near a teammate, P2-P4 alone up to half");
+        extras.Section("This session");
+        for (const auto& line : view.stats) if (!line.empty()) extras.Section(line);
+        Button(extras, "Clear stats", {Operation::ResetStats});
+
         auto& appearance = menu_->AddPage("Appearance borrowing [Beta]");
         root.Submenu("Appearance borrowing", appearance)
             .Tag(view.borrowingEnabled ? "Beta" : "Off", view.borrowingEnabled ? kTagDowned : kTagMuted)
@@ -375,7 +452,7 @@ public:
 
         const auto& page = menu_->Current();
         const bool isRoot = &page == &menu_->Root();
-        if (isRoot) { style.maxVisible = 15; style.itemHeight *= 12.f / 15.f; }
+        if (isRoot) { style.maxVisible = 16; style.itemHeight *= 12.f / 16.f; }
         const auto& items = page.Items();
         const int top = menu_->ScrollTop(style);
         const int shown = std::min(style.maxVisible, static_cast<int>(items.size()) - top);
@@ -386,7 +463,7 @@ public:
         // Share the original root list height between rows and decorative captions.
         struct Group { int first; const char* caption; };
         constexpr Group groups[] = {
-            {0, "P L A Y E R S"}, {5, "D I S P L A Y"}, {9, "G A M E P L A Y"}, {13, "A D V A N C E D"}
+            {0, "P L A Y E R S"}, {5, "D I S P L A Y"}, {9, "G A M E P L A Y"}, {14, "A D V A N C E D"}
         };
         constexpr float groupHeight = 0.018f;
         constexpr float groupScale = 0.22f;

@@ -15,7 +15,7 @@ ZIP_SHA = "d0de64e46e6bf94604fb63b93d0cbfb317afed0f3459c5cfbc023a9eb6982220"
 HOST_BUILD = "4playerscoop-v2.0.0"
 TARGET = "x86_64-pc-windows-msvc"
 SOURCE_SHA = "ec066c88432460f7bdad643d4012c275e16d980a36bfcebdeb80ce75ab67ff91"
-CORE_PATCH = "patches/shvi-idle-overlay.patch"
+CORE_PATCHES = ["patches/shvi-idle-overlay.patch", "patches/shvi-overlay-images.patch"]
 PATCHES = ["patches/vodka-v0.7.3-coop.patch"]
 
 
@@ -47,7 +47,7 @@ def prepare_core(archive, work):
                 z.extract(name, work)
     hook = work / "source/scripthook-vi"
     subprocess.run(["git", "apply", "--directory=" + hook.relative_to(ROOT).as_posix(),
-                    CORE_PATCH], cwd=ROOT, check=True)
+                    *CORE_PATCHES], cwd=ROOT, check=True)
     return hook
 
 
@@ -109,6 +109,7 @@ def stage(host, release, portable, core, plugin):
             dest = runtime / "shvi" / name
             dest.parent.mkdir(exist_ok=True, parents=True)
             dest.write_bytes(z.read("runtime/shvi/" + name))
+    shutil.copytree(ROOT / "runtime/shvi/coop_icons", runtime / "shvi/coop_icons")
     (runtime / "shvi/plugins").mkdir()
     shutil.copyfile(plugin, runtime / "shvi/plugins/story_probe.asi")
     shutil.copyfile(core, runtime / "shvi/shvi_core.dll")
@@ -117,7 +118,7 @@ def stage(host, release, portable, core, plugin):
              runtime / "shvi/natives/1794606036.json"]
     manifest = dict(vodka=REV, coop=RELEASE, pluginBuild="v2.0.0", abi="1.8", windowsZip=ZIP_SHA, sourceZip=SOURCE_SHA,
                     input="native HID + XInput", hostBuild=HOST_BUILD,
-                    patches={p: digest(ROOT / p) for p in [*PATCHES, CORE_PATCH]},
+                    patches={p: digest(ROOT / p) for p in [*PATCHES, *CORE_PATCHES]},
                     files={p.relative_to(portable).as_posix(): digest(p) for p in files})
     (runtime / "local.json").write_text(json.dumps(manifest, indent=2), encoding="utf8")
     for name in ["Play-VODKA-Control.cmd", "Play-VODKA-Coop.cmd", "launch-vodka.ps1"]:

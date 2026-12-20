@@ -7,14 +7,15 @@ from prepare import prepare
 
 BUILD_FILES = """scripts/build.py scripts/prepare.py scripts/stage.py scripts/upstream.json
 patches/vodka-v0.7.3-coop.patch patches/scripthook-vi-coop.patch patches/shvi-idle-overlay.patch
+patches/shvi-overlay-images.patch
 patches/minhook-coop.patch
 probe/CMakeLists.txt probe/coop_camera_core.cmake probe/coop_camera_bridge.inl
 probe/coop_camera_view.h probe/coop_spawn_bridge.inl probe/coop_phone.h
-probe/coop_phone_bridge.inl probe/coop_menu.h probe/coop_health.h
+probe/coop_phone_bridge.inl probe/coop_event_guard.inl probe/coop_weapon_bridge.inl probe/coop_weapons.inl probe/coop_menu.h probe/coop_health.h
 probe/coop_input_bridge.cpp probe/coop_input_bridge.h probe/story_probe.cpp
 probe/build/bridge_regression.cpp probe/build/coop_regression.cpp""".split()
 
-REVIEWED_DEPS_FINGERPRINT = '5732a27c0b96af40d2dd84b7f387a60b5f44a8fa295cb936880d13038547f912'
+REVIEWED_DEPS_FINGERPRINT = 'dc83f9064d723e1718dc1ea30434b9162c5ccee3ecee512a9844d3c12fb1353c'
 
 
 def digest(path):

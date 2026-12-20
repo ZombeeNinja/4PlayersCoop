@@ -1,0 +1,638 @@
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -245,6 +245,6 @@ endif()
+ add_executable(shvi_overlay_warp tests/overlay/warp_test.cpp)
+ target_link_libraries(shvi_overlay_warp PRIVATE shvi_overlay)
+ add_test(NAME overlay_warp_early COMMAND shvi_overlay_warp early)
+-foreach(mode idle creationonly late fp16 fault drawfault closefault disable stale recreate)
++foreach(mode idle image screen creationonly late fp16 fault drawfault closefault disable stale recreate)
+   add_test(NAME overlay_warp_${mode} COMMAND shvi_overlay_warp ${mode})
+ endforeach()
+--- a/platforms/ps5/runtime/draw.cpp
++++ b/platforms/ps5/runtime/draw.cpp
+@@ -272,8 +272,10 @@ int RasterizeRegion(const draw::Frame& frame, const shvi_ps5_surface& s, int ox,
+     if (!s.pixels || !s.width || !s.height || s.pitch < s.width || !screenW || !screenH) return 0;
+     const View v{static_cast<float>(screenW), static_cast<float>(screenH), ox, oy};
+     int n = 0;
+-    for (const draw::Item& it : frame)
++    for (const draw::Item& it : frame) {
++        if (it.kind == draw::Item::Kind::Image) continue;  // images: Windows overlay only
+         n += (it.kind == draw::Item::Kind::Rect ? DrawRect(s, v, it) : DrawText(s, v, it)) ? 1 : 0;
++    }
+     return n;
+ }
+ 
+--- a/platforms/ps5/runtime/draw_scaleform.cpp
++++ b/platforms/ps5/runtime/draw_scaleform.cpp
+@@ -131,6 +131,7 @@ int BuildScaleformScene(const draw::Frame& frame, GfxBackend& backend, std::uint
+     const double W = static_cast<double>(screenW), H = static_cast<double>(screenH);
+     int added = 0;
+     for (const draw::Item& it : frame) {
++        if (it.kind == draw::Item::Kind::Image) continue;  // images: Windows overlay only
+         if (it.kind == draw::Item::Kind::Rect) {
+             Rgb c = UnpackRgb(it.rgba);
+             if (c.a == 0) continue;
+--- a/platforms/ps5/runtime/gpu_overlay.cpp
++++ b/platforms/ps5/runtime/gpu_overlay.cpp
+@@ -104,7 +104,7 @@ Box FrameBounds(const draw::Frame& f, std::uint32_t w, std::uint32_t h, int pad)
+     const float W = static_cast<float>(w), H = static_cast<float>(h);
+     float x0 = W, y0 = H, x1 = 0, y1 = 0;
+     for (const draw::Item& it : f) {
+-        if ((it.rgba & 0xFF) == 0) continue;
++        if ((it.rgba & 0xFF) == 0 || it.kind == draw::Item::Kind::Image) continue;  // images: Windows only
+         float a0, b0, a1, b1;
+         if (it.kind == draw::Item::Kind::Rect) {
+             if (it.w <= 0 || it.h <= 0) continue;
+--- a/sdk/include/shvi/ui.hpp
++++ b/sdk/include/shvi/ui.hpp
+@@ -43,7 +43,7 @@ enum class Align { Left, Center, Right };
+ // x/y: top-left for rectangles; for text, the anchor (left edge, centre or
+ // right edge, per align) and the top of the line.
+ struct DrawCmd {
+-    enum Kind { Rect, Text } kind = Rect;
++    enum Kind { Rect, Text, Image } kind = Rect;   // Image: text is the image file, color tints it
+     float x = 0, y = 0, w = 0, h = 0;
+     Color color{};
+     std::string text;
+--- a/sdk/include/shvi/vi_ui.hpp
++++ b/sdk/include/shvi/vi_ui.hpp
+@@ -13,6 +13,9 @@
+ //   UI_DRAW_TEXT(const char* utf8, float x, float y, float scale, i32 font, u32 rgba, i32 align)
+ //                align 0 left (x = left edge), 1 centre, 2 right (x = right edge)
+ //   UI_DISABLE_MENU_CONTROLS()   keep menu keys away from the game this frame
++//   UI_DRAW_IMAGE(const char* utf8Path, float x, float y, float w, float h, u32 rgba)
++//                an uncompressed 24/32-bit TGA stretched over the rectangle, tinted by rgba
++//                (hosts without it ignore the call)
+ // Call these from a script fiber or tick callback (they run on the game thread).
+ #pragma once
+ #include "shvi.hpp"
+@@ -26,6 +29,7 @@ namespace engine {
+ inline constexpr std::uint64_t UI_DRAW_RECT = sdk::EngineHash("UI_DRAW_RECT");
+ inline constexpr std::uint64_t UI_DRAW_TEXT = sdk::EngineHash("UI_DRAW_TEXT");
+ inline constexpr std::uint64_t UI_DISABLE_MENU_CONTROLS = sdk::EngineHash("UI_DISABLE_MENU_CONTROLS");
++inline constexpr std::uint64_t UI_DRAW_IMAGE = sdk::EngineHash("UI_DRAW_IMAGE");
+ }  // namespace engine
+ 
+ constexpr std::uint32_t PackRgba(const ui::Color& c) {
+@@ -39,6 +43,10 @@ public:
+             invoke<void>(engine::UI_DRAW_RECT, c.x, c.y, c.w, c.h, PackRgba(c.color));
+             return;
+         }
++        if (c.kind == ui::DrawCmd::Image) {
++            invoke<void>(engine::UI_DRAW_IMAGE, c.text.c_str(), c.x, c.y, c.w, c.h, PackRgba(c.color));
++            return;
++        }
+         int align = c.align == ui::Align::Left ? 0 : c.align == ui::Align::Center ? 1 : 2;
+         invoke<void>(engine::UI_DRAW_TEXT, c.text.c_str(), c.x, c.y, c.scale, c.font, PackRgba(c.color), align);
+     }
+--- a/src/core/overlay_d3d12.cpp
++++ b/src/core/overlay_d3d12.cpp
+@@ -13,6 +13,7 @@
+ #include <windows.h>
+ 
+ #include <cfloat>
++#include <algorithm>
+ #include <chrono>
+ #include <cstring>
+ #include <mutex>
+@@ -100,6 +101,23 @@ struct Chain {
+     bool offscreenSrv = false;
+     ID3D12RootSignature* compositeRoot = nullptr;  // built once
+     ID3D12PipelineState* compositePso = nullptr;
++
++    // UI_DRAW_IMAGE textures, by file path; built on first use, kept for the device's life.
++    struct ImageTex {
++        ID3D12Resource* tex = nullptr;
++        ID3D12Resource* upload = nullptr;  // kept: the copy recorded in a frame may still be in flight
++        D3D12_CPU_DESCRIPTOR_HANDLE cpu{};
++        D3D12_GPU_DESCRIPTOR_HANDLE gpu{};
++        bool ok = false;
++    };
++    std::unordered_map<std::string, ImageTex> images;
++
++    // Images named "screen:u,v,w,h" show that part of the game's picture, taken before the overlay
++    // draws on it. Per-size state, made when one is first asked for.
++    ID3D12Resource* screen = nullptr;
++    D3D12_CPU_DESCRIPTOR_HANDLE screenCpu{};
++    D3D12_GPU_DESCRIPTOR_HANDLE screenGpu{};
++    bool screenReady = false, screenFailed = false;
+ };
+ 
+ struct Global {
+@@ -201,6 +219,193 @@ void WaitFence(Chain& c, UINT64 value) {
+ 
+ void WaitAll(Chain& c) { WaitFence(c, c.fenceLast); }
+ 
++// ------------------------------------------------------------------ images (UI_DRAW_IMAGE)
++// Uncompressed 24/32-bit TGA (image type 2, either origin) to RGBA8. Nothing else: no image
++// libraries or COM on the game's present thread. At most 1024 x 1024.
++bool ReadTga(const std::string& utf8, std::vector<std::uint8_t>& rgba, UINT& w, UINT& h) {
++    const int n = MultiByteToWideChar(CP_UTF8, 0, utf8.c_str(), -1, nullptr, 0);
++    if (n <= 1) return false;
++    std::wstring wide(static_cast<std::size_t>(n), L'\0');
++    MultiByteToWideChar(CP_UTF8, 0, utf8.c_str(), -1, wide.data(), n);
++    HANDLE f = CreateFileW(wide.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
++    if (f == INVALID_HANDLE_VALUE) return false;
++    LARGE_INTEGER size{};
++    std::vector<std::uint8_t> data;
++    bool read = GetFileSizeEx(f, &size) && size.QuadPart > 18 && size.QuadPart < (16 << 20);
++    if (read) {
++        data.resize(static_cast<std::size_t>(size.QuadPart));
++        DWORD got = 0;
++        read = ReadFile(f, data.data(), static_cast<DWORD>(data.size()), &got, nullptr) && got == data.size();
++    }
++    CloseHandle(f);
++    if (!read) return false;
++    const std::uint8_t idLen = data[0], mapType = data[1], type = data[2], bpp = data[16], desc = data[17];
++    w = data[12] | (data[13] << 8);
++    h = data[14] | (data[15] << 8);
++    if (mapType != 0 || type != 2 || (bpp != 24 && bpp != 32) || !w || !h || w > 1024 || h > 1024) return false;
++    const std::size_t px = bpp / 8, start = 18 + idLen;
++    if (data.size() < start + std::size_t(w) * h * px) return false;
++    const bool topDown = (desc & 0x20) != 0;
++    rgba.resize(std::size_t(w) * h * 4);
++    for (UINT y = 0; y < h; ++y) {
++        const UINT srcRow = topDown ? y : h - 1 - y;
++        const std::uint8_t* src = data.data() + start + std::size_t(srcRow) * w * px;
++        std::uint8_t* dst = rgba.data() + std::size_t(y) * w * 4;
++        for (UINT x = 0; x < w; ++x, src += px, dst += 4) {
++            dst[0] = src[2];
++            dst[1] = src[1];
++            dst[2] = src[0];
++            dst[3] = px == 4 ? src[3] : 255;
++        }
++    }
++    return true;
++}
++
++bool ImageSlot(Chain& c, D3D12_CPU_DESCRIPTOR_HANDLE& cpu, D3D12_GPU_DESCRIPTOR_HANDLE& gpu) {
++    for (UINT i = 0; i < kSrvDescriptors; ++i) {
++        if (c.srvUsed[i]) continue;
++        c.srvUsed[i] = true;
++        cpu = c.srvHeap->GetCPUDescriptorHandleForHeapStart();
++        gpu = c.srvHeap->GetGPUDescriptorHandleForHeapStart();
++        cpu.ptr += SIZE_T(i) * c.srvSize;
++        gpu.ptr += UINT64(i) * c.srvSize;
++        return true;
++    }
++    return false;  // unlike ImGui's own allocator, never share a slot: the image just does not draw
++}
++
++void ReleaseImages(Chain& c) {
++    for (auto& [path, t] : c.images) {
++        SafeRelease(t.tex);
++        SafeRelease(t.upload);
++        if (t.ok && c.srvHeap) {
++            SIZE_T i = (t.cpu.ptr - c.srvHeap->GetCPUDescriptorHandleForHeapStart().ptr) / c.srvSize;
++            if (i < kSrvDescriptors) c.srvUsed[i] = false;
++        }
++    }
++    c.images.clear();
++}
++
++bool ScreenPart(const draw::Item& it) {
++    return it.kind == draw::Item::Kind::Image && it.text.rfind("screen:", 0) == 0;
++}
++
++bool EnsureScreen(Chain& c) {
++    if (c.screenReady || c.screenFailed) return c.screenReady;
++    c.screenFailed = true;
++    D3D12_HEAP_PROPERTIES hp{D3D12_HEAP_TYPE_DEFAULT};
++    D3D12_RESOURCE_DESC rd{};
++    rd.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
++    rd.Width = c.width;
++    rd.Height = c.height;
++    rd.DepthOrArraySize = 1;
++    rd.MipLevels = 1;
++    rd.Format = c.format;
++    rd.SampleDesc.Count = 1;
++    if (FAILED(c.device->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &rd, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
++                                                 nullptr, IID_PPV_ARGS(&c.screen))) ||
++        !ImageSlot(c, c.screenCpu, c.screenGpu)) {
++        SafeRelease(c.screen);
++        SHVI_LOG("overlay: no texture for parts of the screen");
++        return false;
++    }
++    D3D12_SHADER_RESOURCE_VIEW_DESC sd{};
++    sd.Format = c.format;
++    sd.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
++    // The game leaves anything at all in the alpha of its picture: always solid.
++    sd.Shader4ComponentMapping = D3D12_ENCODE_SHADER_4_COMPONENT_MAPPING(0, 1, 2, D3D12_SHADER_COMPONENT_MAPPING_FORCE_VALUE_1);
++    sd.Texture2D.MipLevels = 1;
++    c.device->CreateShaderResourceView(c.screen, &sd, c.screenCpu);
++    c.screenFailed = false;
++    c.screenReady = true;
++    SHVI_LOG("overlay: parts of the screen can be shown (%ux%u)", c.width, c.height);
++    return true;
++}
++
++// Builds the textures a frame names for the first time, recording their upload into the frame's
++// command list (before ImGui's draw in the same list). A file that fails is remembered and logged once.
++void PrepareImages(Chain& c, const draw::Frame& frame) {
++    constexpr std::size_t kMaxImages = 40;
++    for (const draw::Item& it : frame) {
++        if (it.kind != draw::Item::Kind::Image || ScreenPart(it) || c.images.count(it.text)) continue;
++        Chain::ImageTex& t = c.images[it.text];
++        std::vector<std::uint8_t> rgba;
++        UINT w = 0, h = 0;
++        const char* why = nullptr;
++        if (c.images.size() > kMaxImages) why = "too many images";
++        else if (!ReadTga(it.text, rgba, w, h)) why = "not an uncompressed 24/32-bit TGA up to 1024x1024, or unreadable";
++        D3D12_RESOURCE_DESC td{};
++        D3D12_PLACED_SUBRESOURCE_FOOTPRINT fp{};
++        UINT64 total = 0;
++        if (!why) {
++            td.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
++            td.Width = w;
++            td.Height = h;
++            td.DepthOrArraySize = 1;
++            td.MipLevels = 1;
++            td.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
++            td.SampleDesc.Count = 1;
++            td.Layout = D3D12_TEXTURE_LAYOUT_UNKNOWN;
++            D3D12_HEAP_PROPERTIES hp{D3D12_HEAP_TYPE_DEFAULT};
++            if (FAILED(c.device->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &td, D3D12_RESOURCE_STATE_COPY_DEST,
++                                                         nullptr, IID_PPV_ARGS(&t.tex))))
++                why = "texture creation failed";
++        }
++        if (!why) {
++            UINT rows = 0;
++            UINT64 rowBytes = 0;
++            c.device->GetCopyableFootprints(&td, 0, 1, 0, &fp, &rows, &rowBytes, &total);
++            D3D12_HEAP_PROPERTIES up{D3D12_HEAP_TYPE_UPLOAD};
++            D3D12_RESOURCE_DESC bd{};
++            bd.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
++            bd.Width = total;
++            bd.Height = 1;
++            bd.DepthOrArraySize = 1;
++            bd.MipLevels = 1;
++            bd.SampleDesc.Count = 1;
++            bd.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
++            void* mapped = nullptr;
++            if (FAILED(c.device->CreateCommittedResource(&up, D3D12_HEAP_FLAG_NONE, &bd, D3D12_RESOURCE_STATE_GENERIC_READ,
++                                                         nullptr, IID_PPV_ARGS(&t.upload))) ||
++                FAILED(t.upload->Map(0, nullptr, &mapped))) {
++                why = "upload buffer failed";
++            } else {
++                for (UINT y = 0; y < h; ++y)
++                    std::memcpy(static_cast<std::uint8_t*>(mapped) + fp.Offset + UINT64(y) * fp.Footprint.RowPitch,
++                                rgba.data() + std::size_t(y) * w * 4, std::size_t(w) * 4);
++                t.upload->Unmap(0, nullptr);
++            }
++        }
++        if (!why && !ImageSlot(c, t.cpu, t.gpu)) why = "no free descriptor";
++        if (why) {
++            SafeRelease(t.tex);
++            SafeRelease(t.upload);
++            SHVI_LOG("overlay: image %s not drawn: %s", it.text.c_str(), why);
++            continue;
++        }
++        D3D12_SHADER_RESOURCE_VIEW_DESC sd{};
++        sd.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
++        sd.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
++        sd.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
++        sd.Texture2D.MipLevels = 1;
++        c.device->CreateShaderResourceView(t.tex, &sd, t.cpu);
++        D3D12_TEXTURE_COPY_LOCATION dst{t.tex, D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX};
++        dst.SubresourceIndex = 0;
++        D3D12_TEXTURE_COPY_LOCATION src{t.upload, D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT};
++        src.PlacedFootprint = fp;
++        c.list->CopyTextureRegion(&dst, 0, 0, 0, &src, nullptr);
++        D3D12_RESOURCE_BARRIER b{};
++        b.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
++        b.Transition.pResource = t.tex;
++        b.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
++        b.Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_DEST;
++        b.Transition.StateAfter = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
++        c.list->ResourceBarrier(1, &b);
++        t.ok = true;
++        SHVI_LOG("overlay: image %s loaded (%ux%u)", it.text.c_str(), w, h);
++    }
++}
++
+ // Per-buffer state only (and the FP16 offscreen target); ImGui, the fence, the
+ // composite pipeline and the device stay.
+ void ReleaseBuffers(Chain& c) {
+@@ -215,6 +420,12 @@ void ReleaseBuffers(Chain& c) {
+         if (i < kSrvDescriptors) c.srvUsed[i] = false;
+         c.offscreenSrv = false;
+     }
++    SafeRelease(c.screen);
++    if (c.screenReady) {
++        SIZE_T i = (c.screenCpu.ptr - c.srvHeap->GetCPUDescriptorHandleForHeapStart().ptr) / c.srvSize;
++        if (i < kSrvDescriptors) c.srvUsed[i] = false;
++    }
++    c.screenReady = c.screenFailed = false;
+     c.built = false;
+ }
+ 
+@@ -470,11 +681,25 @@ ImU32 Col(std::uint32_t rgba) {
+     return IM_COL32((rgba >> 24) & 0xFF, (rgba >> 16) & 0xFF, (rgba >> 8) & 0xFF, rgba & 0xFF);
+ }
+ 
+-void DrawItems(const Chain& c, ImDrawList* dl, const draw::Frame& frame, float W, float H) {
++void DrawItems(const Chain& c, ImDrawList* dl, const draw::Frame& frame, float W, float H, bool screenTaken) {
+     ImFont* fallback = c.fonts[draw::kFontRegular] ? c.fonts[draw::kFontRegular] : ImGui::GetFont();
+     for (const draw::Item& it : frame) {
+         ImFont* font = it.font >= 0 && it.font < draw::kFontCount && c.fonts[it.font] ? c.fonts[it.font] : fallback;
+         ImU32 col = Col(it.rgba);
++        if (ScreenPart(it)) {
++            float u = 0, v = 0, w = 0, h = 0;
++            if (screenTaken && std::sscanf(it.text.c_str() + 7, "%f,%f,%f,%f", &u, &v, &w, &h) == 4)
++                dl->AddImage(ImTextureRef(static_cast<ImTextureID>(c.screenGpu.ptr)), ImVec2(it.x * W, it.y * H),
++                             ImVec2((it.x + it.w) * W, (it.y + it.h) * H), ImVec2(u, v), ImVec2(u + w, v + h), col);
++            continue;
++        }
++        if (it.kind == draw::Item::Kind::Image) {
++            auto found = c.images.find(it.text);
++            if (found != c.images.end() && found->second.ok)
++                dl->AddImage(ImTextureRef(static_cast<ImTextureID>(found->second.gpu.ptr)), ImVec2(it.x * W, it.y * H),
++                             ImVec2((it.x + it.w) * W, (it.y + it.h) * H), ImVec2(0, 0), ImVec2(1, 1), col);
++            continue;
++        }
+         if (it.kind == draw::Item::Kind::Rect) {
+             dl->AddRectFilled(ImVec2(it.x * W, it.y * H), ImVec2((it.x + it.w) * W, (it.y + it.h) * H), col);
+             continue;
+@@ -589,9 +814,25 @@ void DrawFrame(void* p) {
+     c.device->CreateRenderTargetView(bb, nullptr, rtv);
+     b.alloc->Reset();
+     c.list->Reset(b.alloc, nullptr);
++    if (a->frame) PrepareImages(c, *a->frame);
+     const bool composite = path == FormatPath::Composite;
++    // Not on an HDR picture: the overlay's own colours are a different range there.
++    const bool screenTaken = !composite && a->frame && std::any_of(a->frame->begin(), a->frame->end(), &ScreenPart) && EnsureScreen(c);
++    if (screenTaken) {
++        D3D12_RESOURCE_BARRIER take[2] = {
++            Transition(bb, D3D12_RESOURCE_STATE_PRESENT, D3D12_RESOURCE_STATE_COPY_SOURCE),
++            Transition(c.screen, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COPY_DEST)};
++        c.list->ResourceBarrier(2, take);
++        D3D12_TEXTURE_COPY_LOCATION to{c.screen, D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX};
++        to.SubresourceIndex = 0;
++        D3D12_TEXTURE_COPY_LOCATION from{bb, D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX};
++        from.SubresourceIndex = 0;
++        c.list->CopyTextureRegion(&to, 0, 0, 0, &from, nullptr);
++        auto done = Transition(c.screen, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
++        c.list->ResourceBarrier(1, &done);
++    }
+     D3D12_RESOURCE_BARRIER barriers[2] = {
+-        Transition(bb, D3D12_RESOURCE_STATE_PRESENT, D3D12_RESOURCE_STATE_RENDER_TARGET),
++        Transition(bb, screenTaken ? D3D12_RESOURCE_STATE_COPY_SOURCE : D3D12_RESOURCE_STATE_PRESENT, D3D12_RESOURCE_STATE_RENDER_TARGET),
+         Transition(c.offscreen, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET),
+     };
+     c.list->ResourceBarrier(composite ? 2 : 1, barriers);
+@@ -624,7 +865,7 @@ void DrawFrame(void* p) {
+         G->generationSeenAt = now;
+     }
+     const bool stale = now - G->generationSeenAt > kStaleFrameMs;
+-    if (frame && !stale) DrawItems(c, dl, *frame, float(d.Width), float(d.Height));
++    if (frame && !stale) DrawItems(c, dl, *frame, float(d.Width), float(d.Height), screenTaken);
+     if (G->testPattern) dl->AddRectFilled(ImVec2(8, 8), ImVec2(72, 40), IM_COL32(255, 0, 255, 255));
+     ImGui::Render();
+     ImGui_ImplDX12_RenderDrawData(ImGui::GetDrawData(), c.list);
+@@ -692,6 +933,7 @@ bool Attach(IDXGISwapChain* sc, ID3D12CommandQueue* queue, QueueSource source) {
+             ImGui_ImplDX12_Shutdown();
+             c.backendInit = false;
+         }
++        ReleaseImages(c);  // the GPU is idle (WaitAll above)
+         SafeRelease(c.srvHeap);
+         std::memset(c.srvUsed, 0, sizeof(c.srvUsed));
+         SafeRelease(c.compositePso);
+--- a/src/engine/draw.cpp
++++ b/src/engine/draw.cpp
+@@ -28,6 +28,16 @@ void DrawList::AddText(std::string_view text, float x, float y, float scale, std
+     back_.push_back(std::move(it));
+ }
+ 
++void DrawList::AddImage(std::string_view path, float x, float y, float w, float h, std::uint32_t rgba) {
++    if (path.empty() || path.size() > 512) return;
++    Item it;
++    it.kind = Item::Kind::Image;
++    it.x = x, it.y = y, it.w = w, it.h = h;
++    it.rgba = rgba;
++    it.text.assign(path);
++    back_.push_back(std::move(it));
++}
++
+ void DrawList::Swap(Frame next) {
+     // The empty frame is immutable. Still advance generation on every publication.
+     static const auto empty = std::make_shared<const Frame>();
+@@ -86,6 +96,11 @@ void Text(const char* utf8, float x, float y, float scale, std::int32_t font, st
+     List().AddText(std::string_view(utf8), x, y, scale, rgba, align, font);
+ }
+ 
++void Image(const char* utf8Path, float x, float y, float w, float h, std::uint32_t rgba) {
++    if (!utf8Path) return;
++    List().AddImage(std::string_view(utf8Path), x, y, w, h, rgba);
++}
++
+ void DisableMenuControls() {
+     if (Platform* p = g_platform.load()) p->DisableMenuControls();
+ }
+--- a/src/engine/draw.h
++++ b/src/engine/draw.h
+@@ -29,8 +29,9 @@ namespace shvi::draw {
+ inline constexpr int kFontRegular = 0, kFontBold = 1, kFontDisplay = 2, kFontCount = 3;
+ 
+ struct Item {
+-    enum class Kind : std::uint8_t { Rect, Text } kind = Kind::Rect;
++    enum class Kind : std::uint8_t { Rect, Text, Image } kind = Kind::Rect;
+     float x = 0, y = 0, w = 0, h = 0;  // normalised 0..1, top-left (text: anchor per align, top of line)
++                                       // Image: `text` is the image file (UTF-8 path), rgba tints it
+     std::uint32_t rgba = 0;            // 0xRRGGBBAA
+     float scale = 0.35f;
+     int align = 0;                     // 0 left, 1 centre, 2 right
+@@ -47,6 +48,8 @@ public:
+     // align is clamped to 0..2; a font outside 0..kFontCount-1 becomes kFontRegular; the text is copied.
+     void AddText(std::string_view text, float x, float y, float scale, std::uint32_t rgba, int align,
+                  int font = kFontRegular);
++    // An image file (32-bit or 24-bit uncompressed TGA) stretched over the rectangle, tinted by rgba.
++    void AddImage(std::string_view path, float x, float y, float w, float h, std::uint32_t rgba);
+     void Publish();  // back -> front, back cleared
+     void Clear();    // publish an empty frame and drop pending back items
+     std::size_t Pending() const { return back_.size(); }
+@@ -78,5 +81,6 @@ void SetPlatform(Platform* p);  // nullptr: DisableMenuControls does nothing
+ void Rect(float x, float y, float w, float h, std::uint32_t rgba);
+ void Text(const char* utf8, float x, float y, float scale, std::int32_t font, std::uint32_t rgba, std::int32_t align);
+ void DisableMenuControls();
++void Image(const char* utf8Path, float x, float y, float w, float h, std::uint32_t rgba);
+ 
+ }  // namespace shvi::draw
+--- a/src/games/gta6/gta6_profile.cpp
++++ b/src/games/gta6/gta6_profile.cpp
+@@ -1513,6 +1513,8 @@ private:
+         engine_.Bind<void(float, float, float, float, std::uint32_t)>(EngineHash("UI_DRAW_RECT"), &draw::Rect);
+         engine_.Bind<void(const char*, float, float, float, std::int32_t, std::uint32_t, std::int32_t)>(
+             EngineHash("UI_DRAW_TEXT"), &draw::Text);
++        engine_.Bind<void(const char*, float, float, float, float, std::uint32_t)>(EngineHash("UI_DRAW_IMAGE"),
++                                                                                   &draw::Image);
+         auto logUi = [] {
+             SHVI_LOG("gta6: UI_DISABLE_MENU_CONTROLS %s; UI_DRAW_RECT/UI_DRAW_TEXT bound to the shared draw list",
+                      g_disableControlAction ? "bound to DISABLE_CONTROL_ACTION" : "unbound");
+--- a/tests/engine/engine_tests.cpp
++++ b/tests/engine/engine_tests.cpp
+@@ -202,6 +202,14 @@ static void TestDrawListPublishClear() {
+     d.Clear();
+     CHECK(d.Front()->empty() && d.Pending() == 0);
+     CHECK(f->size() == 2);  // a frame a consumer still holds stays intact
++    // UI_DRAW_IMAGE: the path rides in text; empty or over-long paths are dropped.
++    d.AddImage("C:/icons/rifle.tga", 0.1f, 0.2f, 0.05f, 0.06f, 0xFFFFFFFFu);
++    d.AddImage("", 0, 0, 1, 1, 0xFFFFFFFFu);
++    d.AddImage(std::string(600, 'x'), 0, 0, 1, 1, 0xFFFFFFFFu);
++    d.Publish();
++    f = d.Front();
++    CHECK(f->size() == 1 && (*f)[0].kind == shvi::draw::Item::Kind::Image && (*f)[0].text == "C:/icons/rifle.tga" &&
++          (*f)[0].w == 0.05f && (*f)[0].h == 0.06f);
+ }
+ 
+ static void TestDrawTextClamps() {
+--- a/tests/overlay/warp_test.cpp
++++ b/tests/overlay/warp_test.cpp
+@@ -21,6 +21,7 @@
+ #include <cstdio>
+ #include <cstring>
+ #include <string>
++#include <vector>
+ 
+ namespace {
+ 
+@@ -181,6 +182,8 @@ int MakeSwapChain(HWND hwnd, UINT w, UINT h, IDXGISwapChain3** out) {
+ void ClosingCallback(const ov::PresentContext& ctx, void*) { ctx.list->Close(); }  // breaks the rule: never close
+ 
+ int CreateGpu() {
++    ID3D12Debug* debug = nullptr;
++    if (SUCCEEDED(D3D12GetDebugInterface(IID_PPV_ARGS(&debug)))) { debug->EnableDebugLayer(); debug->Release(); }
+     REQUIRE_HR(CreateDXGIFactory2(0, IID_PPV_ARGS(&g.factory)));
+     IDXGIAdapter* warp = nullptr;
+     REQUIRE_HR(g.factory->EnumWarpAdapter(IID_PPV_ARGS(&warp)));
+@@ -222,6 +225,7 @@ int SecondSwapChain(IDXGISwapChain3** out) {
+ // The tick's part: re-publish the menu rect, as core_main's OnTick does every tick.
+ shvi::draw::DrawList* g_list = nullptr;
+ bool g_ticking = true;
++bool g_patch = false;  // the test's own picture has a see-through green corner
+ void Tick() {
+     if (!g_ticking || !g_list) return;
+     g_list->AddRect(0.25f, 0.25f, 0.5f, 0.5f, 0xFF0000FFu);
+@@ -243,6 +247,11 @@ int Frame() {
+     g.list->ResourceBarrier(1, &b);
+     const float blue[4] = {0, 0, 1, 1};
+     g.list->ClearRenderTargetView(rtv, blue, 0, nullptr);
++    if (g_patch) {
++        const float green[4] = {0, 1, 0, 0};
++        const D3D12_RECT corner{0, 0, 32, 20};
++        g.list->ClearRenderTargetView(rtv, green, 1, &corner);
++    }
+     b = Transition(bb, D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_PRESENT);
+     g.list->ResourceBarrier(1, &b);
+     REQUIRE_HR(g.list->Close());
+@@ -272,6 +281,98 @@ void CheckGameKeepsGoing() {
+ // The review-fix modes. Runs after the first 10 good frames; returns -1 when the mode is done
+ // (success decided by CHECKs), 0 to continue with the common checks, >0 on a fatal error.
+ int ExtraMode(const std::string& mode) {
++    if (mode == "screen") {
++        // An image named "screen:u,v,w,h": that part of the game's picture, enlarged, without the overlay's own items.
++        g_ticking = false;
++        g_patch = true;
++        const auto show = [&](const char* part) {
++            g_list->AddRect(0, 0, 1, 1, 0xFF0000FFu);
++            g_list->AddImage(part, 0.25f, 0.25f, 0.5f, 0.5f, 0xFFFFFFFFu);
++            g_list->Publish();
++            return Frame();
++        };
++        for (const UINT w : {640u, 320u}) {
++            const UINT h = w == 640 ? 360 : 200;
++            if (w == 320) CHECK(g.swapChain->ResizeBuffers(0, w, h, DXGI_FORMAT_UNKNOWN, 0) == S_OK);
++            for (int k = 0; k < 8; ++k) {
++                if (int rc = show("screen:0,0,0.04,0.04")) return rc;
++                CHECK(IsColor(ReadPixel(w / 2, h / 2), 0, 255, 0, 255));   // solid, whatever the alpha was
++                CHECK(IsColor(ReadPixel(w / 10, h / 2), 255, 0, 0, 255));
++                if (int rc = show("screen:0.5,0.5,0.1,0.1")) return rc;
++                CHECK(IsColor(ReadPixel(w / 2, h / 2), 0, 0, 255, 255));
++                if (int rc = show("screen:nonsense")) return rc;
++                CHECK(IsColor(ReadPixel(w / 2, h / 2), 255, 0, 0, 255));
++            }
++        }
++        CHECK(ov::IsDrawing());
++        ID3D12InfoQueue* info = nullptr;
++        if (SUCCEEDED(g.device->QueryInterface(IID_PPV_ARGS(&info)))) {
++            for (UINT64 n = 0; n < info->GetNumStoredMessages(); ++n) {
++                SIZE_T size = 0;
++                info->GetMessage(n, nullptr, &size);
++                std::vector<char> raw(size);
++                auto* m = reinterpret_cast<D3D12_MESSAGE*>(raw.data());
++                if (SUCCEEDED(info->GetMessage(n, m, &size)) && m->Severity <= D3D12_MESSAGE_SEVERITY_ERROR) {
++                    std::printf("  D3D12: %s\n", m->pDescription);
++                    CHECK(false);
++                }
++            }
++            info->Release();
++        } else {
++            std::printf("  (no debug layer on this machine)\n");
++        }
++        g_patch = false;
++        g_ticking = true;
++        return -1;
++    }
++    if (mode == "image") {
++        // UI_DRAW_IMAGE: a 64x32 TGA with green top, left half opaque and right half transparent;
++        // red bottom. Written bottom-up and top-down: both must land the same way up.
++        char dir[MAX_PATH]{};
++        GetTempPathA(MAX_PATH, dir);
++        const auto write = [&](const std::string& path, bool topDown) {
++            unsigned char head[18]{};
++            head[2] = 2, head[12] = 64, head[14] = 32, head[16] = 32, head[17] = topDown ? 0x28 : 0x08;
++            std::FILE* f = std::fopen(path.c_str(), "wb");
++            if (!f) return false;
++            std::fwrite(head, 1, sizeof(head), f);
++            for (int row = 0; row < 32; ++row) {
++                const bool top = (topDown ? row : 31 - row) < 16;
++                for (int x = 0; x < 64; ++x) {
++                    const unsigned char bgra[4] = {0, static_cast<unsigned char>(top ? 255 : 0),
++                                                   static_cast<unsigned char>(top ? 0 : 255),
++                                                   static_cast<unsigned char>(top && x >= 32 ? 0 : 255)};
++                    std::fwrite(bgra, 1, 4, f);
++                }
++            }
++            return std::fclose(f) == 0;
++        };
++        const std::string base = std::string(dir) + "shvi_warp_" + std::to_string(GetCurrentProcessId());
++        const std::string up = base + "_up.tga", down = base + "_down.tga";
++        CHECK(write(up, false) && write(down, true));
++        g_ticking = false;
++        for (const std::string& path : {up, down}) {
++            for (int k = 0; k < 3; ++k) {  // first frame uploads, later ones reuse
++                g_list->AddImage(base + "_missing.tga", 0, 0, 1, 1, 0xFFFFFFFFu);  // skipped, not fatal
++                g_list->AddImage(path, 0.25f, 0.25f, 0.5f, 0.5f, 0xFFFFFFFFu);
++                g_list->Publish();
++                if (int rc = Frame()) return rc;
++                CHECK(IsColor(ReadPixel(220, 120), 0, 255, 0, 255));   // top left: green
++                CHECK(IsColor(ReadPixel(420, 120), 0, 0, 255, 255));   // top right: see-through
++                CHECK(IsColor(ReadPixel(420, 240), 255, 0, 0, 255));   // bottom: red
++                CHECK(IsColor(ReadPixel(5, 5), 0, 0, 255, 255));
++            }
++        }
++        g_list->AddImage(up, 0.25f, 0.25f, 0.5f, 0.5f, 0x000000FFu);  // the tint multiplies
++        g_list->Publish();
++        if (int rc = Frame()) return rc;
++        CHECK(IsColor(ReadPixel(420, 240), 0, 0, 0, 255));
++        CHECK(ov::IsDrawing());
++        DeleteFileA(up.c_str());
++        DeleteFileA(down.c_str());
++        g_ticking = true;
++        return -1;
++    }
+     if (mode == "idle") {
+         CHECK(ov::UnregisterPresent(&ReadbackCallback, nullptr) == SHVI_OK);
+         g_ticking = false;
+@@ -429,10 +530,10 @@ int Run(const std::string& mode) {
+ 
+ int main(int argc, char** argv) {
+     std::string mode = argc > 1 ? argv[1] : "early";
+-    static const char* modes[] = {"idle", "early", "late", "fp16", "fault", "drawfault", "closefault", "disable", "stale",
++    static const char* modes[] = {"idle", "image", "screen", "early", "late", "fp16", "fault", "drawfault", "closefault", "disable", "stale",
+                                   "recreate", "creationonly"};
+     if (std::find(std::begin(modes), std::end(modes), mode) == std::end(modes)) {
+-        std::printf("usage: shvi_overlay_warp idle|early|late|fp16|fault|drawfault|closefault|disable|stale|recreate|creationonly\n");
++        std::printf("usage: shvi_overlay_warp idle|image|screen|early|late|fp16|fault|drawfault|closefault|disable|stale|recreate|creationonly\n");
+         return 2;
+     }
+     int rc = Run(mode);

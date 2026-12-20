@@ -166,6 +166,15 @@ if ($Check) {
     exit 0
 }
 
+# Starting twice at once got past the check below and ran two games, which used up all memory. Windows
+# frees this lock when the script ends, however it ends.
+$launchLock = New-Object System.Threading.Mutex($false, 'Local\4PlayersCoop-launch')
+try { $onlyLaunch = $launchLock.WaitOne(0) } catch [System.Threading.AbandonedMutexException] { $onlyLaunch = $true }
+if (-not $onlyLaunch) {
+    Write-Host '4PlayersCoop is already starting or running. You can close this window.'
+    exit 3
+}
+
 if (Get-Process -Name vodka,vodka-coop,vodka-launcher -ErrorAction SilentlyContinue) {
     throw 'Close VODKA and its launcher before starting 4PlayersCoop.'
 }

@@ -78,12 +78,18 @@ Toggle **Dynamic camera** in the menu or press **F6** / **Ctrl+6**. On foot, wit
 | Action | Xbox | PlayStation |
 | --- | --- | --- |
 | Move / adjust pace | Left stick | Left stick |
-| Sprint while moving | A or L3 | Cross or L3 |
+| Sprint while moving | A | Cross |
+| Crouch / stand (needed to revive) | Click L3 | Click L3 |
 | Jump | X | Square |
 | Aim / fire | LT / RT | L2 / R2 |
+| Free aim (laser) / back to lock-on | Click R3 | Click R3 |
 | Switch targets while aiming | Flick right stick | Flick right stick |
 | Cycle weapon | LB | L1 |
-| Interact / pick up | B | Circle |
+| Punch or hit someone within reach (else pick up) | B, or RT without a gun | Circle, or R2 without a gun |
+| Throw a grenade (aim first) | RT | R2 |
+| Talk to the person, or use the spot, marked on screen | D-pad right | D-pad right |
+| Set off sticky bombs (while aiming) | B | Circle |
+| Climb the ladder you stand at | X | Square |
 | Break free during a close attack | X or B | Square or Circle |
 | Enter, carjack NPC, or exit vehicle | Y | Triangle |
 
@@ -92,6 +98,10 @@ Toggle **Dynamic camera** in the menu or press **F6** / **Ctrl+6**. On foot, wit
 Aim to acquire an eligible human target. The lock stays on that target while valid. With **Friendly Fire** enabled, teammates are eligible too. Animals are excluded from co-op auto-aim.
 
 Tap **Q** for the previous target or **E** for the next. Release the key before switching again. On a controller, flick the right stick left or right and return it to center between switches. **Only P1 with Dynamic Camera** uses the shoulder buttons to switch targets. For P2–P4, LB / L1 cycles weapons even while aiming.
+
+**Free aim:** click **R3** (P1 with Dynamic Camera: R3, or middle mouse on keyboard) to swap lock-on for a free-aim laser in your player colour. The right stick swings it (up/down tilts), and it stops at whatever is in the line of sight, so you can shoot cars, objects or anything else. Click R3 again to go back to lock-on. Your choice is remembered. With lock-on, the laser also takes over when your target goes down, until you lower the gun. L3 + R3 together still opens the menu.
+
+**Reviving:** crouch next to a downed player for 3 seconds (P2–P4 click L3; P1 uses the game's own crouch). Set `revive_crouch = off` in `coop.ini` to revive by just standing close.
 
 P2–P4 can switch on foot or as passengers with either camera. During a close attack, breaking free takes priority over switching with E. Release Ctrl before using keyboard aim or target switching.
 
@@ -105,7 +115,7 @@ P2–P4 can switch on foot or as passengers with either camera. During a close a
   - From the **front passenger seat**, if the driver seat is empty, press your accelerate control (`W` on keyboard without `Ctrl`, or `RT` / `R2` on gamepad without aiming) to move across to the wheel.
 - **Driver camera control**:
   - Whoever is driving the vehicle (P1, P2, P3 or P4) controls the vehicle camera (`Right Stick` / `R3` on controller, or `Mouse` / `C` on keyboard/mouse).
-  - If P1 is a passenger and holds aim (`LT`/`L2`/`RMB`) to shoot out the window, P1 temporarily regains aim camera control until releasing aim.
+  - If P1 is a passenger and holds aim (`LT`/`L2`/`RMB`), P1 locks onto the nearest threat in any direction, behind included (Passenger lock-on, P1 page). `LB`/`RB` (`Q`/`E`) switch target; fire shoots it. With Passenger lock-on off, P1 regains aim camera control until releasing aim instead.
 
 | P2–P4 driver action | Keyboard | Xbox | PlayStation |
 | --- | --- | --- | --- |
@@ -115,8 +125,13 @@ P2–P4 can switch on foot or as passengers with either camera. During a close a
 | Handbrake | Space | A or RB | Cross or R1 |
 | Strong acceleration on a straight | W with Left Shift | Press RT fully | Press R2 fully |
 | Move vehicle camera / look behind | Mouse / C | Right stick / R3 | Right stick / R3 |
+| Drive-by: lock onto nearest threat (hold) | — | LB | L1 |
+| Drive-by: shoot (while holding LB / L1) | — | RB | R1 |
+| Horn (hold; any seat) | H | Click L3 | Click L3 |
 
-As a passenger, use your normal aim, fire, target switching and weapon cycling inputs. Drivers use the triggers for pedals.
+P1 sounds the horn the same way (`L3`, or `H` as a passenger); at the wheel with the keyboard P1 uses the game's own horn key.
+
+As a passenger, use your normal aim, fire, target switching and weapon cycling inputs. While aiming, the left stick (P1 on keyboard: `WASD`) points the gun around the car: up is ahead, down is behind; the right stick does the fine work. Hold `LB`/`L1` for the weapon wheel. At the wheel, where `LB`/`L1` aims, the weapon wheel is on D-pad right (`L` on keyboard for the next weapon). Drivers use the triggers for pedals.
 
 ## Testing
 

@@ -1,3 +1,4 @@
+#include <set>
 #include "../story_probe.cpp"
 
 extern "C" __declspec(dllimport) int __stdcall VirtualProtect(void*, std::size_t, unsigned long, unsigned long*);
@@ -65,8 +66,18 @@ struct RemovalMock {
     int despawnCalls = 0;
 };
 RemovalMock* removalMock = nullptr;
+bool rulesMock = false, friendFights = false;
+std::vector<int> hornCalls;
+int rayState = 2;
+bool rayHit = false;
+float rayPoint[3]{};
+
+// The magazine of the gun in hand (-1: not known) and what it takes to get it reloaded.
+int gunRounds = -1, reloadWay = 0, reloadAsks = 0, reloadTasks = 0, clipFills = 0;
 
 int native_exists(std::uint64_t name) {
+    if (name == shvi_engine_hash("VI_COOP_GUN_ROUNDS") || name == shvi_engine_hash("MAKE_PED_RELOAD") ||
+        name == shvi_engine_hash("TASK_RELOAD_WEAPON") || name == shvi_engine_hash("_REFILL_AMMO_IN_CURRENT_PED_WEAPON")) return 1;
     return removalMock && removalMock->hasContextNative &&
         name == shvi_engine_hash("VI_COOP_REQUEST_PED_REMOVAL_CONTEXT");
 }
@@ -108,6 +119,8 @@ std::uint64_t* native_call() {
         result[0] = reloading;
     } else if (hash == shvi_engine_hash("MAKE_PED_RELOAD")) {
         result[0] = 1;
+        ++reloadAsks;
+        if (reloadWay == 1) gunRounds = 30;
     } else if (hash == shvi_engine_hash("GET_MAX_AMMO_IN_CLIP")) {
         result[0] = 2;
     } else if (hash == shvi_engine_hash("GET_ENTITY_HEALTH")) {
@@ -131,10 +144,29 @@ std::uint64_t* native_call() {
     } else if (hash == shvi_engine_hash("SET_PLAYER_SIMULATE_AIMING")) {
         if (args.at(0) != 3) std::abort();
         aimTransitions.push_back(args.at(1) != 0);
+    } else if (hash == shvi_engine_hash("VI_COOP_GUN_ROUNDS")) {
+        result[0] = static_cast<std::uint64_t>(static_cast<std::int64_t>(gunRounds < 0 ? -1 : gunRounds | 30 << 16));
+    } else if (hash == shvi_engine_hash("TASK_RELOAD_WEAPON")) {
+        ++reloadTasks;
+        if (reloadWay == 2) gunRounds = 30;
+    } else if (hash == shvi_engine_hash("_REFILL_AMMO_IN_CURRENT_PED_WEAPON")) {
+        ++clipFills;
+        if (gunRounds >= 0) gunRounds = 30;
     } else if (hash == shvi_engine_hash("_SHOOT_TRIGGER_AT_COORDS")) {
         ++triggerCalls;
-        if (debitTrigger && !failTrigger && stock) --stock;
+        if (debitTrigger && !failTrigger && stock && gunRounds) {
+            --stock;
+            if (gunRounds > 0) --gunRounds;
+        }
         // A trigger request is not an assisted projectile.
+    } else if (hash == shvi_engine_hash("START_SHAPE_TEST_LOS_PROBE")) {
+        result[0] = 1;
+    } else if (hash == shvi_engine_hash("GET_SHAPE_TEST_RESULT")) {
+        result[0] = rayState;   // 1 still queued, 2 ready
+        if (rayState == 2 && rayHit) {
+            *reinterpret_cast<std::uint32_t*>(args.at(1)) = 1;
+            std::memcpy(reinterpret_cast<void*>(args.at(2)), rayPoint, sizeof(rayPoint));
+        }
     } else if (hash == shvi_engine_hash("IS_PED_SHOOTING")) {
         result[0] = debitTrigger;
     } else if (hash == shvi_engine_hash("SHOOT_SINGLE_BULLET_BETWEEN_COORDS_IGNORE_ENTITY")) {
@@ -160,10 +192,20 @@ std::uint64_t* native_call() {
         Vec3 point{3.5f, 0.1f, args.at(2) == 4 ? 0.75f : 0.5f};
         if (args.at(2) == spineIndex) point = spinePosition;
         std::memcpy(result, &point, sizeof(point));
+    } else if (rulesMock && hash == shvi_engine_hash("VI_COOP_IS_FRIENDLY")) {
+        result[0] = args.at(0) == 9001 && args.at(2) == 1 ? 1 : 0;
+    } else if (rulesMock && hash == shvi_engine_hash("IS_PED_IN_COMBAT")) {
+        result[0] = friendFights;
+    } else if (rulesMock && hash == shvi_engine_hash("IS_ENTITY_A_PED")) {
+        result[0] = 1;
+    } else if (rulesMock && hash == kSoundHorn) {
+        hornCalls.push_back(static_cast<int>(args.at(2)));
     } else if (hash == shvi_engine_hash("VI_COOP_OVERLAY_READY")) {
         result[0] = overlayDrawing;
     } else if (hash == kPublishCoopView && args.size() == 2 && args[0] == 0 && args[1] == 0) {
         ++cameraReleases;
+    } else if (hash == kPublishCoopView) {
+        result[0] = kCoopViewApplied;
     } else if (hash == shvi_engine_hash("DOES_ENTITY_EXIST")) {
         const Ref ref{args.at(0), args.at(1)};
         result[0] = valid(ref) && !same(ref, missingEntity) &&
@@ -815,8 +857,8 @@ void test_friendly_fire_aim() {
     Ref lock = protagonist;
     bool stickHeld = false;
     float dx = 0, dy = 0;
-    expect(same(update_aim_lock(lock, stickHeld, clone, origin, 0, 0, 1, 0, 0, 1,
-                40, protagonist, clones, false, true, false, true, dx, dy), npc),
+    expect(!valid(update_aim_lock(lock, stickHeld, clone, origin, 0, 0, 1, 0, 0, 1,
+                40, protagonist, clones, false, true, false, true, dx, dy)) && !valid(lock),
            "Turning Friendly Fire OFF must invalidate a sticky teammate lock immediately.");
     animal = Ref{250, 1};
     const Ref nearbyNpc{251, 2};
@@ -842,9 +884,10 @@ void test_friendly_fire_aim() {
     expect(same(find_combat_target(protagonist, origin, 1, 0, 2.4f, protagonist, clones, true, false, {}, false), animal),
            "The separate break-free search must still detect animal attacks.");
     lock = animal;
-    expect(same(update_aim_lock(lock, stickHeld, protagonist, origin, 0, 0, 1, 0, 0, 1,
-                40, protagonist, clones, false, true, false, true, dx, dy), nearbyNpc),
-           "Sticky lock must discard a non-human target.");
+    expect(!valid(update_aim_lock(lock, stickHeld, protagonist, origin, 0, 0, 1, 0, 0, 1,
+                40, protagonist, clones, false, true, false, true, dx, dy)),
+           "Sticky lock must discard a non-human target, and not jump to somebody else.");
+    lock = nearbyNpc;
     for (int i = 0; i < 3; ++i) {
         expect(same(update_aim_lock(lock, stickHeld, protagonist, origin, 0, 1, 1, 0, 0, 1,
                     40, protagonist, clones, false, true, true, true, dx, dy), clone),
@@ -1083,10 +1126,10 @@ void test_parked_car_locks() {
 void test_main_menu_layout() {
     using namespace shvi::ui;
     using coop_menu::Operation;
-    const std::array<const char*, 15> labels{
+    const std::array<const char*, 16> labels{
         "P1", "P2", "P3", "P4", "Reunite team", "Dynamic camera", "Health Bars", "Ammo Display",
         "Phone (Dynamic Cam)", "Weapons & pickups", "Friendly Fire", "Infinite Ammo", "P2-P4 Revive",
-        "Appearance borrowing", "Testing"};
+        "Team play", "Appearance borrowing", "Testing"};
     for (int clones = 0; clones <= 3; ++clones) {
         coop_menu::View view{};
         view.hasClones = clones != 0;
@@ -1095,14 +1138,14 @@ void test_main_menu_layout() {
         coop_menu::Menu menu;
         menu.Update(view);
         menu.Handle(Action::Open);
-        const int total = clones ? 15 : 13;
+        const int total = clones ? 16 : 14;
         auto checkPosition = [&](int n) {
             const auto layout = menu.Layout();
             const auto count = std::to_string(n) + " / " + std::to_string(total);
             expect(std::any_of(layout.begin(), layout.end(), [&](const auto& cmd) { return cmd.text == count; }),
                    "Root counter must track selectable rows only.");
             constexpr const char* headings[]{"P L A Y E R S", "D I S P L A Y", "G A M E P L A Y", "A D V A N C E D"};
-            constexpr int starts[]{0, 5, 9, 13};
+            constexpr int starts[]{0, 5, 9, 14};
             int captions = 0, segments = 0, individual = 0;
             bool footer = false;
             for (const auto& cmd : layout) {
@@ -1120,11 +1163,11 @@ void test_main_menu_layout() {
                 if (cmd.color != Color{255, 255, 255, 76}) continue;
                 const int group = segments / 2;
                 expect(group < 4 && cmd.w > 0 && std::abs(cmd.h - 0.0018f) < 0.000001f &&
-                       std::abs(cmd.y + cmd.h / 2 - (0.180f + starts[group] * (.444f / 15) + group * 0.018f)) < 0.00001f,
+                       std::abs(cmd.y + cmd.h / 2 - (0.180f + starts[group] * (.444f / 16) + group * 0.018f)) < 0.00001f,
                        "Split dividers must precede the correct rows.");
                 ++segments;
             }
-            expect(individual >= 9 && individual <= 11, "Only selection may hide individual dividers.");
+            expect(individual >= 9 && individual <= 12, "Only selection may hide individual dividers.");
             expect(captions == 4 && segments == 8 && footer, "Headings must fit inside the original list height.");
         };
         if (clones) {
@@ -1154,7 +1197,7 @@ void test_main_menu_layout() {
                     Operation::ToggleCloneRevive;
                 expect(command && command->operation == expected, "Root action must match the selected label.");
             } else {
-                expect(!command && menu.IsOnTestingPage() == (i == 14), "Only Testing enables live control.");
+                expect(!command && menu.IsOnTestingPage() == (i == 15), "Only Testing enables live control.");
                 view.cameraSelected = !view.cameraSelected;
                 menu.Update(view);
                 const auto page = menu.Layout();
@@ -1194,7 +1237,7 @@ void test_solo_camera_and_testing() {
     view.clones[1].state = coop_menu::SlotState::Active;
     menu.Update(view);
     menu.Handle(Action::Open);
-    for (int i = 0; i < 14; ++i) menu.Handle(Action::Down);
+    for (int i = 0; i < 15; ++i) menu.Handle(Action::Down);
     menu.Handle(Action::Select);
     menu.Handle(Action::Down);
     const auto control = menu.Handle(Action::Select);
@@ -1251,6 +1294,54 @@ void test_friendly_fire_menu() {
            "Controller A must select the same Friendly Fire toggle after refreshing the menu.");
 }
 
+void test_lob_and_melee() {
+    const Lob lob = lob_to({0, 0, 1}, {12, 5, 0}, 30.0f);
+    const Vec3 end = lob.at(lob.seconds);
+    expect(std::sqrt(dist_sq(end, Vec3{12, 5, 0})) < 0.05f && lob.at(lob.seconds * 0.5f).z > 1.0f, "A throw arcs up and lands at its mark.");
+    const Vec3 cut = lob_to({0, 0, 0}, {100, 0, 0}, 30.0f).at(lob_to({0, 0, 0}, {100, 0, 0}, 30.0f).seconds);
+    expect(std::fabs(cut.x - 30.0f) < 0.05f, "Nobody throws further than their reach.");
+    expect(melee_damage(0, 2) > melee_damage(0, 0) && melee_damage(0xED6E6008u, 0) > melee_damage(0, 0), "A blade beats fists, the third blow beats the first.");
+    expect(std::string_view(weapon_art(0x29E48687u)) == "bat" && std::string_view(weapon_art(0xDC972F17u)) == "wrench" &&
+           std::string_view(weapon_art(0x517AB3F0u)) == "molotov" && std::string_view(weapon_art(0x2EDAFB4Bu)) == "pipe" &&
+           std::string_view(weapon_art(0xC24E18BFu)) == "thrown", "Weapons find their own picture, or that of their kind.");
+    ScreenSmooth s;
+    float x = .5f, y = .5f;
+    s.follow(x, y, 1000);
+    x = .504f;
+    s.follow(x, y, 1016);
+    expect(x > .5f && x < .502f, "A few pixels of shake are evened out.");
+    x = .9f;
+    s.follow(x, y, 1032);
+    expect(x == .9f, "A jump is followed at once.");
+}
+
+void test_car_aim() {
+    StickPick s;
+    expect(!s.turned(0.0f, 0.3f) && s.turned(0.0f, 1.0f) && !s.turned(0.1f, 1.0f) && s.turned(0.0f, -1.0f), "A push or a swing picks once.");
+    s.turned(0.0f, 0.0f);
+    expect(!s.held && s.turned(0.0f, -1.0f), "Let go, the same side can be picked again.");
+    FreeAim fa;
+    fa.carYaw = 1.0f;
+    fa.yaw = 1.0f;
+    for (int i = 0; i < 120; ++i) steer_by_stick(fa, 0.0f, -1.0f, 0.016f);
+    expect(std::fabs(std::fabs(wrap_pi(fa.yaw - 1.0f)) - kPi) < 0.01f, "Stick down is behind the car.");
+    for (int i = 0; i < 120; ++i) steer_by_stick(fa, 1.0f, 0.0f, 0.016f);
+    expect(std::fabs(wrap_pi(fa.yaw - 1.0f) + kPi * 0.5f) < 0.01f && !steer_by_stick(fa, 0.2f, 0.0f, 0.016f), "Stick right is to the right, and it stays there.");
+    CoopCameraView v{};
+    v.velocity[0] = 30.0f;
+    const float now[3]{0.7f, 0.1f, 5.0f}, lost[3]{400.0f, 0.0f, 0.0f};
+    expect(follow_coop_anchor(v, now, 0.016f) && v.pose[3][0] == 0.7f && v.pose[3][2] == 0.0f && !follow_coop_anchor(v, lost, 0.016f) &&
+           v.pose[3][0] == 0.7f, "The view moves by what the car moved, and not by nonsense.");
+    shvi::ui::DrawList out;
+    append_target_dot(out, 0.5f, 0.5f, AimedAt::Nobody);
+    expect(out.empty(), "No dot on nobody.");
+    append_target_dot(out, 0.5f, 0.5f, AimedAt::Enemy);
+    expect(out.size() == 2 && out[1].color.r > 200 && out[1].color.g < 80 && out[1].w < 0.005f, "A small red dot on an enemy.");
+    out.clear();
+    append_target_dot(out, 0.5f, 0.5f, AimedAt::Person);
+    expect(out.size() == 2 && out[1].color.g == 255, "White on anybody else.");
+}
+
 void test_ammo() {
     const AmmoNatives natives{true, true, true, true, true, false, true, true};
     const Ref player{1, 1};
@@ -1262,15 +1353,19 @@ void test_ammo() {
     shvi::ui::DrawList draw;
     auto render = [&](bool infinite = false, bool dead = false) {
         hud.refresh(player, false, clones, {}, false, .016f);
-        hud.sample_ammo(51, dead, infinite, natives, true, false, true, 2000);
+        (void)dead;
+        hud.sample_ammo(infinite, natives, true, false, true, 2000);
         draw.clear();
         append_health_hud(draw, hud, false);
     };
     equipped = 51;
     stock = 0;
     render();
-    expect(draw.size() == 6 && draw.back().text == "OUT OF AMMO" && draw.back().color.g < 100 &&
-           draw[4].text == "P4", "Ammo-only HUD uses stable slots and red for native zero.");
+    const auto shows = [&](std::string_view text) {
+        return std::any_of(draw.begin(), draw.end(), [&](const auto& cmd) { return cmd.text == text; });
+    };
+    expect(draw.back().text == "0" && draw.back().color.g < 100 && shows("P4") && !shows("P1") && draw.front().y >= .19f,
+           "One line for P4 under the game's counter, none for P1, red for nothing left.");
     failAmmoRead = true;
     render();
     expect(draw.empty(), "Failed dispatch cannot report an empty inventory.");
@@ -1278,18 +1373,29 @@ void test_ammo() {
     stock = 9;
     reloading = true;
     render();
-    expect(draw.back().text == "RELOAD 9", "A reload with stock is distinct from exhaustion.");
+    expect(draw.back().text == "9" && hud.slots[3].reloading, "A reload with stock is distinct from exhaustion.");
     reloading = false;
     equipped = joaat("WEAPON_UNARMED");
     render();
-    expect(draw.back().text == "UNARMED", "Weapon changes discard old ammo.");
+    expect(draw.empty(), "Bare hands need no counter.");
     equipped = 51;
     ammoReads = 0;
     render(true);
-    expect(hud.slots[3].unlimited && !hud.slots[0].unlimited && draw[2].text == "9" &&
-           ammoReads == 1 && draw.size() > 6, "Infinity glyph belongs to clones only.");
+    expect(hud.slots[3].unlimited && !hud.slots[0].unlimited && ammoReads == 0 && draw.size() > 6, "Infinity glyph belongs to clones only.");
     render(false, true);
-    expect(draw.size() == 3 && draw.back().text == "9", "Dead protagonist has no stale ammo.");
+    expect(draw.back().text == "9", "The counter is back after infinite ammo.");
+    {
+        PlayerIndicators ride;
+        const auto shown = [&](std::uint64_t now, bool aiming) {
+            clones[0].wasAiming = aiming;
+            ride.refresh(player, true, clones, {true}, false, .016f);
+            ride.sample_ammo(false, natives, true, false, true, now);
+            return ride.slots[3].shown;
+        };
+        expect(shown(1000, false) && !shown(6000, false) && shown(6100, true) && shown(9000, false) && !shown(11000, false),
+               "In a car the counter comes up with the gun and goes again.");
+        clones[0].wasAiming = false;
+    }
     ammoReads = 0;
     hud.refresh(player, false, clones, {}, false, .016f);
     draw.clear();
@@ -1458,8 +1564,11 @@ void test_health_bars() {
         shvi::ui::DrawList draw;
         if (hud(mode)) append_health_hud(draw, players);
         if (mode == Mode::Hud || mode == Mode::Both) {
-            expect(draw.size() == 10 && draw[1].text == "P1" && draw[4].text == "50%" &&
-                   draw[6].text == "P4" && draw[9].text == "25%", "Compact HUD uses permanent slots and real maxima.");
+            const auto line = [&](std::string_view tag) {
+                return std::find_if(draw.begin(), draw.end(), [&](const auto& cmd) { return cmd.text == tag && cmd.color.r > 50; }) - draw.begin();
+            };
+            expect(draw.size() == 14 && draw[line("P1") + 2].w == draw[line("P1") + 1].w * .5f &&
+                   draw[line("P4") + 2].w == draw[line("P4") + 1].w * .25f, "Compact HUD uses permanent slots and real maxima.");
         } else expect(draw.empty(), "No HUD in Overhead or OFF.");
         draw.clear();
         const auto& slot = players.slots[3];
@@ -1516,9 +1625,9 @@ void test_health_bars() {
     const auto elapsed = std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - start);
     std::printf("Four players, Both (mock natives, CPU only): %.2f us/frame over %d frames\n",
                 elapsed.count() / frames, frames);
-    expect(healthReads == 4 * frames && maxReads == healthReads && frame.size() == 48 &&
+    expect(healthReads == 4 * frames && maxReads == healthReads && frame.size() == 56 &&
            frame.capacity() == capacity, "Four players share samples and reuse the draw buffer.");
-    expect(frame[6].text == "P2" && frame[11].text == "P3" && frame[16].text == "P4" &&
+    expect(frame[7].text == "P2" && frame[14].text == "P3" && frame[21].text == "P4" &&
            players.slots[1].inVehicle, "Creation order and vehicles cannot reorder the HUD.");
     struct Size { int w, h; };
     for (auto size : {Size{1280, 720}, Size{1920, 1080}, Size{3440, 1440}, Size{1024, 768}, Size{3840, 2160}}) {
@@ -1527,8 +1636,8 @@ void test_health_bars() {
             expect(std::floor(cmd.x * size.w) >= 0 && std::ceil((cmd.x + cmd.w) * size.w) <= size.w &&
                    std::floor(cmd.y * size.h) >= 0 && std::ceil((cmd.y + cmd.h) * size.h) <= size.h,
                    "Draw geometry fits the viewport.");
-            if (i < 20) {
-                expect(cmd.x >= .83f && cmd.x + cmd.w <= .971f && cmd.y >= .27f && cmd.y + cmd.h < .40f,
+            if (i < 28) {
+                expect(cmd.x >= .83f && cmd.x + cmd.w <= .971f && cmd.y >= .195f && cmd.y + cmd.h < .40f,
                        "HUD stays in the right margin below the counters and clears the center and menu.");
             }
             if (cmd.kind == shvi::ui::DrawCmd::Rect)
@@ -2016,10 +2125,11 @@ void test_exclusive_driver_guard() {
                "Steering rate-limits sudden key/stick inputs and returns to center faster than it turns in.");
     }
     expect(desired_walk_pace(0.10f, false, false) < 0.50f &&
-           desired_walk_pace(1.0f, false, false) == 2.0f &&
+           desired_walk_pace(1.0f, false, false) == 1.0f &&
+           desired_walk_pace(1.0f, false, false, true) == 2.0f &&
            desired_walk_pace(1.0f, false, true) == 1.0f &&
            desired_walk_pace(0.5f, true, false) == 3.0f,
-           "Analog walking supports slow strolls, full jog, walk modifier, and sprint.");
+           "Analog walking: stick walks, a tap runs, walk modifier, and sprint.");
     {
         CloneSlot walker{};
         walker.wasMoving = true;
@@ -2035,6 +2145,730 @@ void test_exclusive_driver_guard() {
 
     guard.release_all();
 }
+}
+
+void test_queued_rays() {
+    const Vec3 from{0, 0, 1}, to{50, 0, 1};
+    rayHit = true;
+    rayPoint[0] = 10.0f; rayPoint[1] = 0.0f; rayPoint[2] = 1.0f;
+    expect(!ask_ray(90, {}, from, to, -1, {}).known, "A ray has no answer on the tick it is asked.");
+    rayState = 1;
+    expect(!ask_ray(90, {}, from, to, -1, {}).known, "A ray still queued has no answer.");
+    rayState = 2;
+    const RayHit a = ask_ray(90, {}, from, to, -1, {});
+    expect(a.hit && std::fabs(a.at.x - 10.0f) < 0.01f, "The answer is the point that was hit.");
+    const RayHit b = ask_ray(90, {}, Vec3{0, 1, 1}, Vec3{50, 3, 1}, -1, {});
+    expect(b.hit && std::fabs(std::sqrt(dist_sq(b.at, Vec3{0, 1, 1})) - 10.0f) < 0.05f, "The distance is laid on today's line.");
+    expect(!ask_ray(90, {}, from, Vec3{0, 50, 1}, -1, {}).known, "An answer for another direction is not used.");
+    expect(!ask_ray(90, {}, from, Vec3{5, 0, 1}, -1, {}).hit, "A hit past the end of the line is no hit.");
+    rayHit = false;
+    g_rays.clear();
+}
+
+void test_fire_rates_and_lock() {
+    expect(FireRates::pace({100, 101, 99, 100}) == 0, "Four gaps are not enough to know a gun.");
+    expect(FireRates::pace({100, 400, 98, 102, 100, 900}) == 100, "The shortest gaps that agree are the pace.");
+    expect(FireRates::pace({60, 200, 210, 220, 230}) == 0, "One odd gap is not a pace.");
+    for (int frame : {16, 27, 33}) {
+        FireClock clock;
+        int shots = 0;
+        for (int now = 10000; now < 20000; now += frame)
+            if (clock.due(51, now, 100)) { clock.fired(now, 100); ++shots; }
+        expect(shots >= 97 && shots <= 102, "The pace holds whatever the frame rate.");
+    }
+    FireClock tap;
+    expect(tap.due(51, 1000, 200), "The first pull fires.");
+    tap.fired(1000, 200);
+    expect(!tap.due(51, 1016, 200) && tap.due(51, 1130, 200), "A fresh pull comes sooner than holding.");
+
+    {
+        // A gun that says when it is ready: 100 ms from shot to shot, seen at whatever the frame rate is.
+        for (int frame : {8, 16, 27, 33, 45}) {
+            FireClock clock;
+            int readyAt = 0, shots = 0, dropped = 0;
+            for (int now = 10000; now < 20000; now += frame) {
+                const int state = now >= readyAt ? 0 : 3;
+                if (!clock.due(51, now, 100, state)) continue;
+                if (state) ++dropped;
+                clock.fired(now, 100);
+                readyAt = now + 100;
+                ++shots;
+            }
+            const int each = (100 + frame - 1) / frame * frame;
+            expect(!dropped && shots >= 10000 / each - 2, "Every pull lands when the gun is ready.");
+            // Ready early: still no faster than the gun's own pace on average.
+            FireClock eager;
+            int early = 0;
+            for (int now = 10000; now < 20000; now += frame)
+                if (eager.due(51, now, 100, 0)) { eager.fired(now, 100); ++early; }
+            expect(early >= 10000 / each - 2 && early <= 103, "A gun that calls itself ready early keeps its pace.");
+        }
+        FireClock stuck;
+        int pulls = 0;
+        for (int now = 10000; now < 12000; now += 16)
+            if (stuck.due(51, now, 100, 2)) { stuck.fired(now, 100); ++pulls; }
+        expect(pulls >= 3 && pulls <= 5, "A gun that never gets ready is still pulled now and then.");
+        FireClock hand;
+        expect(hand.due(51, 1000, 200, 0), "A handgun fires.");
+        hand.fired(1000, 200);
+        expect(!hand.due(51, 1050, 200, 0) && !hand.due(51, 1100, 200, 0) && hand.due(51, 1200, 200, 0), "Held down it keeps to its pace.");
+    }
+    {
+        // The laser glides and the line eases.
+        FreeAim a;
+        a.start(1, 0);
+        show_free_aim(a, {0, 0, 0}, {45, 0, 0}, 0.03f, 1000);
+        expect(std::fabs(a.hit.x - 45.0f) < 0.1f, "The laser starts where it points.");
+        float before = a.hit.x, jump = 0;
+        for (int i = 1; i <= 40; ++i) {
+            show_free_aim(a, {0, 0, 0}, {i < 20 ? 8.0f : 45.0f, 0, 0}, 0.03f, 1000 + i * 30);
+            jump = std::max(jump, std::fabs(a.hit.x - before));
+            before = a.hit.x;
+        }
+        expect(jump < 25.0f && std::fabs(a.hit.x - 45.0f) < 1.5f, "It grows and shrinks instead of jumping.");
+        a.helped = {201, 5};
+        a.helpAt = {10, 1, 0};
+        show_free_aim(a, {0, 0, 0}, {45, 0, 0}, 0.03f, 2230);
+        expect(std::fabs(std::atan2(a.hit.y, a.hit.x)) < 0.04f, "It glides on to somebody.");
+        for (int i = 0; i < 40; ++i) show_free_aim(a, {0, 0, 0}, {45, 0, 0}, 0.03f, 2260 + i * 30);
+        expect(std::fabs(a.hit.x - 10.0f) < 0.1f && std::fabs(a.hit.y - 1.0f) < 0.05f, "And ends up on them.");
+        const auto turned = [](float stick) {
+            FreeAim f;
+            f.start(1, 0);
+            for (int i = 0; i < 30; ++i) update_free_aim(f, {}, {0, 0, 0}, stick, 0, 1.0f / 30.0f, false);
+            return -f.yaw;
+        };
+        expect(turned(1) > 1.4f && turned(1) < 2.0f, "A full push turns round in under two seconds.");
+        expect(turned(0.3f) < 0.16f * turned(1), "A small push is for fine aim.");
+        FreeAim f;
+        f.start(1, 0);
+        update_free_aim(f, {}, {0, 0, 0}, 1, 0, 1.0f / 30.0f, false);
+        expect(-f.yaw < 0.03f, "It does not leap off the mark.");
+    }
+    {
+        // The camera trails a running player by the same distance whatever the frames take.
+        CoopCamera cam;
+        Vec3 p{0, 0, 0};
+        cam.lookAt = p;
+        float least = 1e9f, most = 0;
+        for (int i = 0; i < 200; ++i) {
+            const float dt = i % 3 == 0 ? 0.05f : 0.018f;
+            p.x += 6.0f * dt;
+            cam.follow(p, 11.0f, dt);
+            if (i > 100) { least = std::min(least, p.x - cam.lookAt.x); most = std::max(most, p.x - cam.lookAt.x); }
+        }
+        expect(most - least < 0.005f && std::fabs(most - 6.0f / 11.0f) < 0.01f, "No shaking from uneven frames.");
+        cam.yawRad = 1.0f;
+        cam.owedYaw = 0.3f;
+        cam.take_turn(0.033f);
+        expect(cam.yawRad > 1.1f && cam.yawRad < 1.25f, "A turn is spread over a few frames.");
+        for (int i = 0; i < 20; ++i) cam.take_turn(0.033f);
+        expect(std::fabs(cam.yawRad - 1.3f) < 0.001f, "All of it arrives.");
+    }
+    {
+        HitMarks h;
+        h.add(99, HitMarks::Body, {1, 1}, {}, 1000);
+        expect(h.fresh(0, 1010) > 0.9f && h.fresh(1, 1010) == 0.0f, "P1's marker is P1's alone.");
+        h.add(0, HitMarks::Kill, {2, 2}, {}, 1000);
+        h.add(0, HitMarks::Body, {3, 3}, {}, 1100);
+        expect(h.marks[1].kind == HitMarks::Kill && h.fresh(1, 1600) == 0.0f, "A kill is not wiped out, and fades.");
+        shvi::ui::DrawList list;
+        append_hit_mark(list, 0.5f, 0.5f, HitMarks::Body, 1.0f);
+        expect(!list.empty(), "The marker is drawn.");
+    }
+
+    const auto keep = skinCandidates;
+    const Ref me{100, 0}, other{201, 5};
+    const std::vector<CloneSlot> none;
+    skinCandidates = {me, other};
+    Ref lock{};
+    bool held = false;
+    float dx = 0, dy = 0;
+    const auto aim = [&](float camFx, bool fresh) {
+        return update_aim_lock(lock, held, me, {0, 0, 0}, 0, 0, camFx, 0, 0, 1, 40, me, none, false, false, false, true,
+                               dx, dy, 0, fresh);
+    };
+    expect(!valid(aim(-1, true)) && dx == -1, "Raising the gun never turns round for somebody behind.");
+    expect(same(aim(1, true), other), "Somebody ahead is locked on.");
+    lock = {999, 999};
+    expect(!valid(aim(1, false)) && !valid(lock), "A lock that ends does not jump to the next person.");
+    {
+        FreeAim left;
+        hand_over(left, other, {0, 0, 0}, 0, 1);
+        expect(left.on && !left.picked && std::fabs(left.yaw) < 0.01f, "The laser carries on where the lock was.");
+        left.yaw = 1.0f;
+        Vec3 end = help_free_aim(left, {1, 2, 3}, {0, 0, 0}, me, 0.0f, 0.1f, me, none, false, false, 5.0f);
+        expect(!valid(left.helped) && left.yaw == 1.0f && end.y == 2, "Free aim off to the side is left alone.");
+    }
+    {
+        VitalAim v;
+        v.bones = true;
+        const Vec3 first = v.spot(me, other, {5, 0, 0.25f}, {0, 0, 0}, 1000);
+        expect(first.z == 0.5f && !v.on_head(me, other, 1000), "The first shots go to the chest.");
+        v.spot(me, other, {5, 0, 0.25f}, {0, 0, 0}, 1200);
+        const Vec3 settled = v.spot(me, other, {5, 0, 0.25f}, {0, 0, 0}, 1350);
+        expect(settled.z > 0.5f && v.on_head(me, other, 1350), "Once settled they go to the head.");
+        expect(!v.on_head(me, other, 2000) && !v.on_head(other, me, 1350), "Only for that shooter, and only now.");
+        v.spot(me, other, {5, 0, 0.25f}, {0, 0, 0}, 1400, true);
+        expect(!v.on_head(me, other, 1400), "A shotgun stays on the chest.");
+    }
+    FreeAim line;
+    line.start(1, 0.05f);
+    expect(same(free_aim_target(line, {0, 0, 0}, me, me, none, false, false, 5.0f), other), "A near miss is meant for them.");
+    line.start(1, 0.5f);
+    expect(!valid(free_aim_target(line, {0, 0, 0}, me, me, none, false, false, 5.0f)), "A line well off is not.");
+    Vec3 at{NAN, NAN, NAN};
+    expect(!valid(pick_ride_target(me, {0, 0, 0}, {}, 0, me, none, false, false, false, &at)),
+           "Driving past somebody does not lock on to them.");
+    expect(same(pick_ride_target(me, {0, 0, 0}, {}, 0, me, none, false, false, true, &at), other),
+           "A fresh aim may, with nobody after the team.");
+    {
+        // Auto aim goes on by itself, near where the gun points, after a moment; free aim never does.
+        FreeAim fa;
+        const std::uint64_t t = now_ms();
+        const auto next = [&](float yaw, std::uint64_t now, float stick = 0.0f) {
+            fa.yaw = yaw;
+            return next_target(fa, me, {0, 0, 0}, stick, 40, me, none, false, false, true, {}, now);
+        };
+        hand_over(fa, {777, 5}, {0, 0, 0}, 1, 0);
+        expect(!valid(next(0, t)) && fa.on, "Not at once.");
+        expect(!valid(next(2.0f, t + 1000)), "Never to somebody behind.");
+        expect(!valid(next(0, t + 1200, 0.8f)), "Nor while the player steers.");
+        expect(same(next(0, t + 1400), other) && !fa.on, "On to the next one ahead.");
+        hand_over(fa, {}, {0, 0, 0}, 1, 0);
+        fa.picked = true;
+        expect(!valid(next(0, t + 3000)) && fa.on, "Free aim stays free.");
+        fa.picked = false;
+        fa.afterThreat = true;
+        expect(!valid(next(0, t + 4000)), "Bystanders are left alone after a fight.");
+        fa.remember(-3, 0, other, 5000);
+        expect(fa.recall(false, 6000) && !fa.recall(true, 6000) && !fa.recall(false, 9000), "The last aim is kept for a moment.");
+        Ref l{};
+        const float back = 0.0f;
+        expect(same(update_aim_lock(l, held, me, {0, 0, 0}, 0, 0, -1, 0, 0, 1, 40, me, none, false, false, false, true, dx, dy, 0,
+                                    true, {}, &back), other), "Raising the gun again goes by where it pointed, not by the body.");
+    }
+    skinCandidates = keep;
+}
+
+void test_dropped_requests_and_pause() {
+    int unpins = 0;
+    std::uint64_t pin = 0;
+    const auto take = [](std::uint64_t, std::uint64_t* out) { *out = 77; return SHVI_OK; };
+    const auto give = [&](std::uint64_t id) { expect(id == 77, "The same pin goes back."); ++unpins; return SHVI_OK; };
+    {
+        HeldPin dropped;
+        dropped.release = give;
+        dropped.pin = 77;
+    }
+    expect(unpins == 1, "A dropped request gives its pin back.");
+    { HeldPin none; none.release = give; }
+    expect(unpins == 1 && take(1, &pin) == SHVI_OK, "Nothing is given back twice or without a pin.");
+    PauseWatch w;
+    expect(!w.update(500, 1000) && !w.update(500, 1100) && w.update(500, 1130), "A clock that stands still means paused.");
+    expect(!w.update(516, 1146) && !w.update(517, 1300), "Slow motion and normal play are not a pause.");
+}
+
+void test_target_rules_and_horn() {
+    const Ref p1{1, 1}, p2{2, 2}, partner{9001, 5}, stranger{9002, 5}, car{70, 3};
+    rulesMock = true;
+    g_targets.host = g_targets.combat = true;
+    g_targets.player = p1;
+    g_targets.team = {p2};
+    expect(g_targets.off_limits(partner, p2) && !g_targets.off_limits(stranger, p2), "Only who single player protects is off limits.");
+    expect(!g_targets.off_limits(p2, p1) && !g_targets.off_limits(p1, p2), "Teammates follow the friendly fire setting.");
+    std::vector<CloneSlot> none;
+    expect(!is_combat_candidate(partner, p2, p1, none, false, false) && is_combat_candidate(stranger, p2, p1, none, false, false),
+           "Nobody locks onto a protected person.");
+    expect(g_targets.blocks_shot(p2, Vec3{0, 0, 0}, Vec3{9, 0, 0}, partner) && same(g_targets.refused, p2), "The laser on a friend holds the shot.");
+    expect(!g_targets.blocks_shot(p2, Vec3{0, 0, 0}, Vec3{9, 0, 0}, stranger), "Anybody else can be shot.");
+    friendFights = true;
+    expect(!g_targets.off_limits(partner, p2), "A friend who attacks the team can be fought.");
+    Horns h;
+    h.available = true;
+    h.want(car); h.want(car); h.apply(1000);
+    h.want(car); h.apply(1016);
+    expect(hornCalls.size() == 1 && hornCalls[0] > 1000, "Holding sounds one long horn per car.");
+    h.want(car); h.apply(9000);
+    h.apply(9016); h.apply(9032);
+    expect(hornCalls.size() == 3 && hornCalls[2] == 1 && h.horns.empty(), "Letting go cuts it short once.");
+    rulesMock = friendFights = false;
+    g_targets = {};
+}
+
+void test_wanted_for_being_there() {
+    CloneCrimes c;
+    c.watch(0, false, 100000);
+    c.watch(2, false, 100100);
+    expect(!c.target(0), "Nobody is blamed before it is clear what the level is for.");
+    c.watch(2, false, 101700);
+    expect(c.target(0) && c.target(kMaxClones), "A level no crime explains makes everyone a target.");
+    c.watch(0, false, 102000);
+    expect(!c.target(0), "It ends with the wanted level.");
+    c.watch(2, false, 102100);
+    c.lastCrimeMs = 102300;
+    c.suspect[kMaxClones] = true;
+    c.watch(2, false, 103700);
+    expect(!c.target(0) && c.target(kMaxClones), "A crime noticed just after the level rose keeps its culprit.");
+    c.dueMs = 1;
+    c.watch(2, true, 103800);
+    expect(c.target(0) && !c.dueMs, "On a mission nobody is singled out and a call under way is dropped.");
+}
+
+void test_witnesses() {
+    CloneCrimes c;
+    const auto blind = [](Ref) { return false; };
+    const auto sees = [](Ref) { return true; };
+    std::vector<CloneCrimes::Near> around{{{5, 5}, 30.0f, false}, {{6, 6}, 50.0f, true}};
+    c.witness(around, false, 0, 1, "assault", 1000, blind);
+    expect(!c.dueMs && c.say.empty(), "What nobody sees is not reported.");
+    around.pop_back();
+    around = {{{5, 5}, 30.0f, false}};
+    c.witness(around, false, 0, 1, "assault", 1000, sees);
+    expect(c.dueMs == 9000 && c.callers.size() == 1 && !c.say.empty() && c.sayTo == 0, "A passer-by needs a while to call it in.");
+    c.witness(around, false, 0, 2, "killed a bystander", 3000, sees);
+    expect(c.dueMs == 9000 && c.dueLevel == 2 && c.callers.size() == 1, "More of it is part of the same call.");
+    c.say.clear();
+    c.check_callers([](Ref) { return false; });
+    expect(!c.dueMs && !c.dueLevel && !c.say.empty(), "With the caller down nobody hears of it.");
+    around = {{{6, 6}, 40.0f, true}, {{5, 5}, 10.0f, false}};
+    c.witness(around, true, 1, 1, "fired a gun", 5000, blind);
+    expect(c.dueMs == 6200 && c.callers.size() == 1, "An officer who hears a shot acts at once.");
+    c.suspect[1] = true;
+    expect(c.forget(1) && !c.dueMs && !c.suspect[1], "Starting over clears what they did.");
+    expect(!c.forget(1), "Somebody who did nothing does not clear the team's level.");
+    c.suspect[0] = c.suspect[kMaxClones] = true;
+    expect(!c.forget(0) && c.suspect[kMaxClones], "P1's own crimes stay.");
+}
+
+void test_thrown() {
+    const Lob lob = lob_to({0, 0, 1}, {10, 0, 0}, 30.0f);
+    const float end = lob.seconds;
+    expect(lob.at(end * 0.5f).z > 1.5f && std::fabs(lob.at(end).x - 10.0f) < 0.01f && std::fabs(lob.at(end).z) < 0.01f, "A throw goes up and comes down at the mark.");
+    Thrown t;
+    t.weapon = 7;
+    t.send(lob);
+    expect(t.step(nullptr, end * 0.5f, "grenade") == Thrown::Move && std::fabs(t.at.z - lob.at(end * 0.5f).z) < 0.01f, "It is moved along the arc.");
+    expect(t.step(nullptr, end, "grenade") == Thrown::Move && t.bounces == 1 && t.speed.x > 0, "It bounces on.");
+    float age = end;
+    while (age < end + 1.39f) {
+        age += 0.02f;
+        if (age < end + 1.4f) expect(t.step(nullptr, age, "grenade") != Thrown::GoOff && t.at.z > -0.1f, "It stays above the ground until it goes off.");
+    }
+    expect(t.resting && t.at.x > 10.0f && t.at.x < 16.0f, "It comes to rest a little farther on.");
+    expect(t.step(nullptr, end + 1.45f, "grenade") == Thrown::GoOff, "Then it goes off.");
+    Thrown w;
+    w.weapon = 7;
+    w.send(lob);
+    const Thrown::Impact wall{{5, 0, 2}, {-1, 0, 0}};
+    expect(w.step(&wall, 0.5f, "grenade") == Thrown::Move && w.lob.speed.x < 0 && w.at.x < 5 && w.lob.at(w.lob.seconds).z < 0.2f, "It comes back off a wall and drops to the ground.");
+    Thrown m;
+    m.weapon = 7;
+    m.send(lob);
+    expect(m.step(&wall, 0.5f, "molotov") == Thrown::GoOff, "A bottle breaks on the wall in the way.");
+    Thrown s;
+    s.weapon = 7;
+    s.send(lob);
+    expect(s.step(&wall, 0.5f, "sticky_bomb") == Thrown::Stick && s.placed && s.step(nullptr, 5, "sticky_bomb") == Thrown::Nothing &&
+           std::fabs(s.at.x - 4.94f) < 0.01f, "A sticky bomb stays where it hits.");
+    GameThrow g;
+    g.mark = "coop_throw_try_test";
+    g.attempt();
+    expect(std::filesystem::exists(g.mark), "A first try is marked.");
+    g.over(true, 1000);
+    g.tick(7000);
+    expect(g.state == GameThrow::Works && !std::filesystem::exists(g.mark), "Once it went well the mark is gone.");
+    g.over(false, 8000);
+    expect(g.state == GameThrow::Works, "One miss is forgiven.");
+    g.over(false, 9000);
+    expect(g.state == GameThrow::No, "Two in a row are not.");
+    expect(half_joaat("") == 0 && std::string(spot_label(joaat("WORLD_HUMAN_LEANING"))) == "Lean" && std::string(spot_label(1)) == "Use this spot", "Spots have names.");
+}
+
+void test_cop_targets() {
+    std::vector<AggroMember> team{{{1, 1}, {0, 0, 0}, "P1"}, {{2, 2}, {20, 0, 0}, "P2"}};
+    std::vector<int> load{0, 0};
+    const Vec3 beside{1, 0, 0};
+    expect(aggro_pick(team, load, beside, true, 10.0f) == 0, "With nobody to blame a cop takes the nearest player.");
+    team[1].suspect = true;
+    load = {0, 6};
+    expect(aggro_pick(team, load, beside, true, 10.0f) == 1, "Cops go for the player who did it, past P1 and however many are on them.");
+    expect(aggro_pick(team, load, beside, false, 10.0f) == 0, "Other attackers still take the nearest player.");
+    team[0].suspect = true;
+    expect(aggro_pick(team, load, beside, true, 10.0f) == 0, "When both did something the cops are shared out.");
+    team.erase(team.begin() + 1);
+    team[0].suspect = false;
+    load = {0};
+    expect(aggro_pick(team, load, beside, true, 10.0f) == 0, "With the culprit down they take who is left.");
+    expect(cop_car_step(false, true, {20, 0, 0}, {0, 0, 0}, 15.0f) == CarStep::Brake &&
+           cop_car_step(true, true, {35, 0, 0}, {0, 0, 0}, 0.5f) == CarStep::Leave, "A police car near a player on foot stops and empties.");
+    expect(cop_car_step(false, true, {35, 0, 0}, {0, 0, 0}, 15.0f) == CarStep::None &&
+           cop_car_step(false, false, {20, 0, 0}, {0, 0, 0}, 15.0f) == CarStep::None &&
+           cop_car_step(false, true, {5, 0, 20}, {0, 0, 0}, 1.0f) == CarStep::None, "Not from afar, in a chase or from a helicopter.");
+}
+
+void test_real_trigger() {
+    AmmoNatives natives{true, true, true, true, true, false, true, true};
+    natives.realShots = true;
+    CloneSlot c{};
+    c.actor = {2, 2};
+    const auto fire = [&](int time) {
+        fire_clone_weapon(c, 51, {10, 2, 1}, time, false, true, true, false, true, true, natives, true);
+    };
+    equipped = 51;
+    shotOwners.clear();
+    ammoWrites = triggerCalls = 0;
+    stock = 100;
+    debitTrigger = true;
+    fire(5000);
+    expect(triggerCalls == 1 && shotOwners.empty() && stock == 99, "Infinite ammo pulls the real trigger, no spawned bullet.");
+    observe_clone_shot(c, natives, true, 5040);
+    expect(stock == 100 && ammoWrites == 1 && shotOwners.empty() && !c.pendingShot.type, "The spent round is put back.");
+    debitTrigger = false;
+    // Empty after a reload that was cut short: helped out at the third miss, and never written off.
+    for (int i = 0; i < 3; ++i) {
+        c.shotsSinceReload = 0;
+        fire(6000 + i * 1000);
+        observe_clone_shot(c, natives, true, 6300 + i * 1000);
+    }
+    expect(triggerCalls == 4 && shotOwners.size() == 1, "A gun that has fired for real is refilled before any stand-in bullet.");
+    debitTrigger = true;
+    c.shotsSinceReload = 0;
+    fire(9500);
+    observe_clone_shot(c, natives, true, 9540);
+    expect(triggerCalls == 5 && shotOwners.size() == 1 && c.triggerMisses == 0, "The real gun comes back after a reload.");
+
+    g_realGuns.clear();
+    c = CloneSlot{};
+    c.actor = {2, 2};
+    shotOwners.clear();
+    triggerCalls = 1;
+    debitTrigger = false;
+    for (int i = 0; i < 3; ++i) {
+        c.shotsSinceReload = 0;
+        fire(6000 + i * 1000);
+        observe_clone_shot(c, natives, true, 6300 + i * 1000);
+    }
+    expect(triggerCalls == 4 && shotOwners.size() == 3 && c.triggerMisses == 3, "A gun that will not fire still shoots a bullet.");
+    c.shotsSinceReload = 0;
+    fire(9500);
+    expect(triggerCalls == 4 && shotOwners.size() == 4, "After three misses the trigger is left alone.");
+    c.shotsSinceReload = 0;
+    observe_clone_shot(c, natives, true, 9800);
+    fire(15000);
+    expect(triggerCalls == 5, "It gets another try a little later.");
+}
+
+// Holding fire has the game fire the gun; the mod only counts, and helps out when nothing comes.
+void test_empty_magazine() {
+    AmmoNatives natives;
+    natives.read = natives.write = natives.trigger = natives.current = natives.held = natives.reloadState = true;
+    natives.realShots = true;
+    g_realGuns.clear();
+    equipped = 51;
+    reloading = false;
+    debitTrigger = true;
+    // 1: the game reloads when asked, 2: only as a task, 3: not at all, the mod fills the magazine
+    for (int way = 1; way <= 3; ++way) {
+        CloneSlot c{};
+        c.actor = {2, 2};
+        stock = 100;
+        gunRounds = 5;
+        reloadWay = way;
+        triggerCalls = reloadTasks = clipFills = reloadAsks = 0;
+        int firstAfter = 0, emptyAt = 0;
+        for (int now = 10000; now < 13000; now += 25) {
+            const int before = triggerCalls;
+            if (c.pendingShot.type) observe_clone_shot(c, natives, true, static_cast<std::uint64_t>(now));
+            follow_reload(c, natives, static_cast<std::uint64_t>(now));
+            fire_clone_weapon(c, 51, {10, 0, 0}, static_cast<std::uint64_t>(now), false, false, true, false, true, true, natives, true,
+                              {}, nullptr, true);
+            if (!gunRounds && !emptyAt) emptyAt = now;
+            if (triggerCalls > before && before == 5 && !firstAfter) firstAfter = now;
+        }
+        expect(reloadAsks >= 1 && firstAfter > 0 && gunRounds < 30, "An empty magazine is reloaded while fire is held, and firing goes on.");
+        expect(reloadTasks == (way >= 2 ? reloadAsks : 0) && (clipFills > 0) == (way == 3), "The gentlest way that works is used.");
+        expect(firstAfter - emptyAt < (way == 1 ? 350 : way == 2 ? 750 : 1950), "It does not take for ever.");
+    }
+    gunRounds = -1;
+    g_realGuns.clear();
+
+    // On the laser for want of a target, moved on to somebody: locked on again. Not after R3.
+    FreeAim fa;
+    fa.start(1, 0);
+    fa.helped = {201, 5};
+    Ref lock{};
+    bool held = false;
+    expect(!lock_again(fa, lock, held, 0.0f) && lock_again(fa, lock, held, 0.6f) && same(lock, fa.helped) && held && !fa.on,
+           "Moving the line onto somebody locks on.");
+    fa.start(1, 0);
+    fa.picked = true;
+    expect(!lock_again(fa, lock, held, 0.6f) && fa.on, "Chosen free aim stays free.");
+}
+
+void test_camera_views() {
+    const auto dist = [](const CoopCamera& cam) { return std::sqrt(dist_sq(cam.camPos, cam.lookAt)); };
+    CoopCamera cam{};
+    cam.active = true;
+    const std::vector<Vec3> team{{0, 0, 0}, {2, 0, 0}};
+    float at[3]{};
+    for (int level = 0; level < 3; ++level) {
+        cam.zoomLevel = level;
+        for (int i = 0; i < 400; ++i) cam.update(team, 1.0f / 60.0f, false, {}, false);
+        cam.active = true;
+        at[level] = dist(cam);
+    }
+    expect(at[0] < at[1] - 1.0f && at[1] < at[2] - 1.0f, "Zoom steps are close, normal, far.");
+    cam.yawRad = 0.0f;
+    for (int i = 0; i < 200; ++i) cam.update_solo({5, 5, 0}, {2, 2}, 0, 0, true, 1.0f / 60.0f);
+    expect(dist(cam) < 2.0f && cam.soloAimPoint.y > 60.0f && std::fabs(cam.soloAimPoint.x - cam.camPos.x) < 1.0f,
+           "The last player standing aims where the middle of the screen points.");
+    const float before = cam.yawRad;
+    cam.update_solo({5, 5, 0}, {2, 2}, 1.0f, 0, true, 0.05f);
+    expect(cam.yawRad < before || cam.yawRad > 6.0f, "Stick right turns the solo view right.");
+    // Aim assist: a person 10 m ahead, a little to the right, and one behind.
+    CoopCamera aim{};
+    aim.active = true;
+    const auto off = [&]() { return std::hypot(aim.solo_turn_to(aim.soloTargets[0]).x, aim.solo_turn_to(aim.soloTargets[0]).y); };
+    for (int i = 0; i < 200; ++i) aim.update_solo({5, 5, 0}, {2, 2}, 0, 0, false, 1.0f / 60.0f);
+    aim.yawRad = 0.0f;
+    aim.soloTargets = {{{7, 7}, {7, 15, 0.25f}, true}, {{8, 8}, {5, -5, 0.25f}, true}};
+    const float start = off();
+    for (int i = 0; i < 40; ++i) aim.update_solo({5, 5, 0}, {2, 2}, 0, 0, true, 1.0f / 60.0f);
+    expect(start > 0.1f && off() < 0.02f && same(aim.soloLock, Ref{7, 7}), "Raising the gun snaps to the nearest person on screen.");
+    const float near0 = aim.yawRad;
+    aim.update_solo({5, 5, 0}, {2, 2}, 1.0f, 0, true, 0.02f);
+    const float slowTurn = std::fabs(std::remainder(aim.yawRad - near0, 6.2831853f));
+    expect(!valid(aim.soloLock), "The stick takes over from the lock.");
+    aim.soloTargets.clear();
+    const float free0 = aim.yawRad;
+    aim.update_solo({5, 5, 0}, {2, 2}, 1.0f, 0, true, 0.02f);
+    const float freeTurn = std::fabs(std::remainder(aim.yawRad - free0, 6.2831853f));
+    expect(slowTurn > 0.0f && slowTurn < freeTurn * 0.6f, "The stick slows down over a person.");
+    // From the shared view to the last player standing and back, without a jump on screen.
+    for (int way = 0; way < 2; ++way) {
+        CoopCamera g{};
+        g.active = true;
+        for (int i = 0; i < 300; ++i) g.update(team, 1.0f / 60.0f, false, {}, false);
+        if (way) for (int i = 0; i < 300; ++i) { g.active = true; g.update_solo({2, 0, 0}, {2, 2}, 0, 0, true, 1.0f / 60.0f); }
+        const Vec3 from = g.shownPos;
+        Vec3 last = from;
+        float most = 0.0f;
+        g.yawRad = wrap_rad(g.yawRad + 2.0f);
+        for (int i = 0; i < 90; ++i) {
+            g.active = true;
+            if (way) g.update(team, 1.0f / 60.0f, false, {}, false);
+            else g.update_solo({2, 0, 0}, {2, 2}, 0, 0, true, 1.0f / 60.0f);
+            if (!i) expect(dist_sq(g.shownPos, from) < 0.1f * 0.1f, "The view starts off from where it was.");
+            most = std::max(most, std::sqrt(dist_sq(g.shownPos, last)));
+            last = g.shownPos;
+        }
+        expect(most < 0.8f && g.glideT < 0.0f && dist_sq(g.shownPos, g.camPos) < 0.001f, "It glides across and ends on the new view.");
+    }
+    {
+        CoopCamera g{};
+        g.active = true;
+        g.soloTargets = {{{7, 7}, {7, 15, 0.25f}, true}};
+        g.update_solo({5, 5, 0}, {2, 2}, 0, 0, true, 1.0f / 60.0f);
+        expect(!valid(g.soloLock), "Taking over with the gun up does not turn to somebody.");
+        // Shots go to whoever is at the crosshair, also when it is slightly off; not to somebody well beside it.
+        g.soloAssist = false;
+        for (int i = 0; i < 200; ++i) g.update_solo({5, 5, 0}, {2, 2}, 0, 0, true, 1.0f / 60.0f);
+        const auto point = [&](float off) {
+            const Vec3 turn = g.solo_turn_to(g.soloTargets[0]);
+            g.yawRad = wrap_rad(g.yawRad + turn.x + off);
+            g.currentPitch += turn.y;
+        };
+        point(0.05f);
+        expect(same(g.solo_victim({2, 2}), Ref{7, 7}), "A near miss counts for the one next to the crosshair.");
+        point(0.4f);
+        expect(!valid(g.solo_victim({2, 2})), "Nobody is hit far from the crosshair.");
+        point(0.05f);
+        g.soloHelp = false;
+        expect(!valid(g.solo_victim({2, 2})), "With the aim help off only a direct aim counts.");
+        g.soloHelp = g.soloAssist = true;
+        for (int i = 0; i < 30; ++i) g.update_solo({5, 5, 0}, {2, 2}, 0, 0, true, 1.0f / 60.0f);
+        expect(same(g.soloLock, Ref{7, 7}), "Letting go of the stick next to somebody while shooting stays on them.");
+        g.soloTargets = {{{9, 9}, {8, 15, 0.25f}, true}};
+        for (int i = 0; i < 30; ++i) g.update_solo({5, 5, 0}, {2, 2}, 0, 0, true, 1.0f / 60.0f);
+        expect(same(g.soloLock, Ref{9, 9}), "When somebody goes down the next one is picked.");
+        // Bystanders are left alone, also when there is nobody else.
+        CoopCamera b{};
+        b.active = true;
+        for (int i = 0; i < 200; ++i) b.update_solo({5, 5, 0}, {2, 2}, 0, 0, false, 1.0f / 60.0f);
+        b.yawRad = 0.0f;
+        b.soloTargets = {{{7, 7}, {7, 15, 0.25f}, false}};
+        for (int i = 0; i < 60; ++i) b.update_solo({5, 5, 0}, {2, 2}, 0, 0, true, 1.0f / 60.0f);
+        expect(!valid(b.soloLock) && !valid(b.solo_victim({2, 2})), "No locking on to a bystander near the crosshair.");
+    }
+    {
+        std::uint64_t fired = 0;
+        g_aimAssist = AimAssist::Firing;
+        expect(!assist_for(false, fired, 5000) && assist_for(true, fired, 5000) && assist_for(false, fired, 5600) &&
+               !assist_for(false, fired, 6400), "Aim help only comes with shooting.");
+        g_aimAssist = AimAssist::Always;
+        expect(assist_for(false, fired, 9000), "Always on when asked for.");
+        g_aimAssist = AimAssist::Off;
+        expect(!assist_for(true, fired, 9000), "Off is off.");
+        g_aimAssist = AimAssist::Firing;
+    }
+    cam.update(team, 1.0f / 60.0f, false, {}, false);
+    expect(!cam.solo, "The shared view returns with the team.");
+}
+
+void test_team_play() {
+    const Ref a{11, 1}, b{12, 1}, c{13, 1}, d{14, 1};
+    TeamPings pings;
+    expect(pings.set(1, TeamPings::Enemy, {1, 2, 3}, a, 1000) && pings.marked(a, 2000) && !pings.marked(b, 2000), "A marked enemy is known.");
+    expect(!pings.marked(a, 30000), "Marks run out.");
+    expect(!pings.set(1, TeamPings::Enemy, {1, 2, 3}, a, 3000) && !pings.marked(a, 3001), "Marking the same one again takes it away.");
+    expect(pings.set(1, TeamPings::Enemy, {1, 2, 3}, a, 4000) && pings.set(1, TeamPings::Enemy, {1, 2, 3}, b, 4100) &&
+           !pings.marked(a, 4200) && pings.marked(b, 4200), "One mark per player.");
+    expect(!pings.set(1, TeamPings::Spot, {NAN, 0, 0}, {}, 4300) && !pings.set(9, TeamPings::Here, {}, {}, 4300), "No mark without a place or a player.");
+    pings.enabled = false;
+    expect(!pings.marked(b, 4400) && !pings.set(0, TeamPings::Here, {1, 1, 1}, {}, 4400), "Off is off.");
+
+    TeamScore score;
+    std::vector<Ref> down;
+    int calls = 0, threats = 0;
+    std::size_t last = 99;
+    const auto state = [&](Ref r) {
+        if (same(r, d)) return 2;
+        return std::any_of(down.begin(), down.end(), [&](Ref x) { return same(x, r); }) ? 1 : 0; };
+    const auto on_kill = [&](std::size_t who, bool threat) { ++calls; threats += threat; last = who; };
+    score.hit(1, a, false, true, 1000, true);
+    score.hit(0, a, false, true, 1100, false);
+    score.hit(2, a, true, true, 1200, true);
+    score.hit(0, d, false, true, 1200, true);
+    score.settle(1300, state, on_kill);
+    expect(!calls && score.victims.size() == 1, "Nobody is down yet, and who is gone is forgotten.");
+    down.push_back(a);
+    score.settle(1350, state, on_kill);
+    expect(!calls, "Looked at every tenth of a second.");
+    score.settle(1450, state, on_kill);
+    expect(calls == 1 && last == 2 && score.total[2].kills == 1 && score.total[2].heads == 1 && !score.total[1].kills && !score.total[0].kills,
+           "It counts for whoever hit them last, and a guess does not take it away.");
+    expect(score.total[0].assists == 1 && score.total[1].assists == 1 && !score.total[2].assists, "The others who hit them get an assist.");
+    score.hit(1, a, false, true, 1500, true);
+    score.settle(1600, state, on_kill);
+    expect(calls == 1 && score.victims.empty(), "Shooting a body is not another kill.");
+    down.push_back(b);
+    down.push_back(c);
+    score.hit(2, b, false, false, 1700, true);
+    score.hit(2, c, false, true, 1700, true);
+    score.settle(1800, state, on_kill);
+    expect(score.foes[2].kills == 2 && score.foes[0].assists == 1, "Bystanders do not count for challenges.");
+    expect(calls == 3 && threats == 2 && score.streaks[2].kills == 3 && !std::strcmp(TeamScore::streak_name(3), "TRIPLE KILL") &&
+           !TeamScore::streak_name(1), "Kills close together make a streak.");
+    expect(!score.finish_fight(5000, true) && !score.finish_fight(20000, false), "The fight is not over yet.");
+    score.down(1, 6000);
+    score.revive(2, 6500);
+    expect(score.finish_fight(14000, true) && score.card[2].kills == 3 && score.card[1].downs == 1 && score.card[2].revives == 1 &&
+           TeamScore::best(score.card) == 2 && !TeamScore::kills(score.fight) && score.total[2].kills == 3, "Then comes the score card.");
+    expect(!score.finish_fight(40000, true), "Only once.");
+    for (int i = 0; i < 400; ++i) score.hit(0, Ref{static_cast<decltype(Ref::lo)>(100 + i), 1}, false, false, 50000, true);
+    expect(score.victims.size() <= 128, "The list stays short.");
+
+    SecondWind wind;
+    wind.update(false);
+    expect(!wind.kill(true, true) && !wind.kills, "Only for the last one standing.");
+    wind.update(true);
+    expect(!wind.kill(true, true) && !wind.kill(true, false) && !wind.kill(false, true) && wind.kills == 1, "Only attackers count, taken out by them.");
+    expect(!wind.kill(true, true) && !wind.kill(true, true) && wind.kill(true, true) && !wind.kills, "The fourth gets somebody up.");
+    wind.kill(true, true);
+    wind.update(false);
+    expect(!wind.kills, "It starts over.");
+
+    TeamChallenge ch;
+    TeamChallenge::Tallies foes{};
+    foes[0].kills = 5;
+    ch.update(foes, 3, true, 1000);
+    expect(ch.phase == TeamChallenge::Running, "The first takedown starts one.");
+    ch = {};
+    const auto begin = [&](int kind, std::uint64_t now) {
+        ch = {};
+        ch.kind = kind == 0 ? TeamChallenge::kKinds - 1 : kind - 1;
+        ch.update(foes, 1, true, now);            // alone: only looks
+        expect(ch.phase == TeamChallenge::Idle, "None when alone.");
+        ++foes[0].kills;
+        expect(!ch.update(foes, 3, true, now) && ch.phase == TeamChallenge::Running && ch.kind == kind && !ch.progress, "A goal starts.");
+    };
+    begin(TeamChallenge::Everybody, 1000);
+    foes[0].kills += 5;
+    expect(!ch.update(foes, 3, true, 2000) && ch.progress == 2 && ch.goal == 4, "One player cannot do it for the other.");
+    foes[1].kills += 2;
+    expect(ch.update(foes, 3, true, 3000) && ch.phase == TeamChallenge::Won, "Both did.");
+    expect(!ch.update(foes, 3, true, 3100) && ch.phase == TeamChallenge::Won, "The reward comes once.");
+    ch.update(foes, 3, true, 7000);
+    ++foes[0].kills;
+    expect(ch.phase == TeamChallenge::Idle && !ch.update(foes, 3, true, 8000) && ch.phase == TeamChallenge::Idle, "Then a rest.");
+    ++foes[0].kills;
+    ch.update(foes, 3, true, 64000);
+    expect(ch.phase == TeamChallenge::Running && ch.kind == TeamChallenge::NoDowns, "And another kind.");
+    ++foes[1].downs;
+    expect(!ch.update(foes, 3, true, 65000) && ch.phase == TeamChallenge::Lost, "Somebody went down.");
+    begin(TeamChallenge::Quick, 1000);
+    expect(!ch.text(11000).empty() && ch.text(11000).find("30 s") != std::string::npos, "It counts down.");
+    ++foes[0].kills; ch.update(foes, 3, true, 20000);
+    ++foes[0].kills; ch.update(foes, 3, true, 35000);
+    ch.update(foes, 3, true, 41001);
+    expect(ch.phase == TeamChallenge::Lost, "Out of time.");
+    begin(TeamChallenge::Heads, 1000);
+    ch.update(foes, 3, true, 30000);
+    expect(ch.phase == TeamChallenge::Idle, "It goes away when the fight is over.");
+    begin(TeamChallenge::Assists, 1000);
+    ch.update(foes, 7, true, 2000);
+    expect(ch.phase == TeamChallenge::Idle, "It goes away when somebody joins.");
+    begin(TeamChallenge::Assists, 1000);
+    foes[1].assists += 3;
+    shvi::ui::DrawList banner;
+    append_challenge(banner, ch, 1500);
+    expect(banner.size() >= 6 && ch.update(foes, 3, true, 2000), "Assists count.");
+    begin(TeamChallenge::Heads, 1000);
+    ch.update(foes, 3, false, 2000);
+    banner.clear();
+    append_challenge(banner, ch, 2000);
+    expect(ch.phase == TeamChallenge::Idle && banner.empty(), "Not in missions.");
+
+    CopFire fire;
+    CopFire::Gun officer;
+    expect(!fire.ready(officer, false, true, 10000) && !fire.ready(officer, false, true, 10400) && fire.ready(officer, false, true, 10700), "An officer who only aims gets to shoot.");
+    fire.pulled(officer, 0, 10700);
+    expect(!fire.ready(officer, true, true, 10800) && !officer.ownMs && fire.ready(officer, false, true, 10960), "A pulled trigger is not their own shot.");
+    CopFire::Gun other;
+    fire.pulled(officer, 0, 10960);
+    other.linedMs = 9000;
+    expect(!fire.ready(other, false, true, 11000) && fire.ready(other, false, true, 11200) && !fire.ready(officer, false, true, 11200), "They take turns.");
+    expect(!fire.ready(other, true, true, 11300) && !fire.ready(other, false, true, 13000) && fire.ready(other, false, true, 13900), "Whoever shoots by themselves is left alone.");
+    expect(!fire.ready(other, false, false, 14000) && !fire.ready(other, false, true, 14100), "Losing the line starts over.");
+    expect(CopFire::chance(5) > CopFire::chance(20) && CopFire::chance(20) > CopFire::chance(45), "Further away they miss more.");
+
+    TeamHeal heal;
+    expect(!heal.step(1, a, 40, 200, true, .2f, 1000) && !heal.step(1, a, 40, 200, true, .2f, 5000), "Not right after showing up.");
+    expect(heal.step(1, a, 40, 200, true, .2f, 8000) == 43, "Near a teammate it comes back.");
+    expect(!heal.step(1, a, 30, 200, true, .2f, 8200) && !heal.step(1, a, 30, 200, true, .2f, 13000) && heal.step(1, a, 30, 200, true, .2f, 14300) > 30, "Being hurt stops it for a while.");
+    expect(!heal.step(1, a, 100, 200, false, .2f, 15000) && heal.step(1, a, 100, 200, true, .2f, 15200) > 100, "Alone only up to half.");
+    expect(heal.step(1, a, 199, 200, true, .25f, 15400) <= 200 && !heal.step(1, a, 200, 200, true, .2f, 15600) && !heal.step(1, a, 0, 200, true, .2f, 60000), "Never too much, never the dead.");
+    heal.step(0, b, 50, 200, false, .2f, 1000);
+    expect(!heal.step(0, b, 50, 200, false, .25f, 20000) && heal.step(0, b, 50, 200, true, .25f, 20200) > 50, "P1 alone is up to the game.");
+    heal.enabled = false;
+    expect(!heal.step(0, b, 50, 200, true, .25f, 30000), "Off is off.");
+
+    shvi::ui::DrawList out;
+    append_fight_card(out, score.card, {true, true, true, false});
+    expect(out.size() > 15, "The card is drawn.");
+    out.clear();
+    append_fight_card(out, score.card, {});
+    expect(out.empty(), "No card without players.");
+}
+
+void test_weapon_names() {
+    std::set<std::uint32_t> seen;
+    for (const auto& w : kNamedWeapons) {
+        expect(w.hash && *w.name && seen.insert(w.hash).second, "Every weapon is listed once.");
+        expect(weapon_kind(w.hash, false) == w.kind, "Named weapons know their kind.");
+    }
+    expect(seen.size() > 200, "The whole weapon list is there.");
 }
 
 int main(int argc, char** argv) {
@@ -2096,6 +2930,10 @@ int main(int argc, char** argv) {
     test_friendly_fire_menu();
     test_phone_camera();
     test_health_bars();
+    test_lob_and_melee();
+    test_witnesses();
+    test_thrown();
+    test_car_aim();
     test_ammo();
     test_main_menu_layout();
     test_solo_camera_and_testing();
@@ -2106,6 +2944,17 @@ int main(int argc, char** argv) {
     test_clone_creation_recovery();
     test_dead_clone();
     test_device_recovery();
+    test_cop_targets();
+    test_queued_rays();
+    test_target_rules_and_horn();
+    test_dropped_requests_and_pause();
+    test_fire_rates_and_lock();
+    test_wanted_for_being_there();
+    test_real_trigger();
+    test_empty_magazine();
+    test_camera_views();
+    test_weapon_names();
+    test_team_play();
     skinCandidates.resize(257, Ref{11, 30});
     skinCandidates.push_back({11, 1});
     skinCandidates.push_back({11, 3});
@@ -2399,7 +3248,7 @@ int main(int argc, char** argv) {
     bool stickHeld = false;
     float aimDx = 0.0f, aimDy = 0.0f;
     const Ref locked1 = update_aim_lock(lock, stickHeld, prot, Vec3{0, 0, 0}, 0.0f, 0.0f,
-                                        1.0f, 0.0f, 0.0f, 1.0f, 40.0f, prot, clones, false, false, false, true, aimDx, aimDy);
+                                        1.0f, 0.0f, 0.0f, 1.0f, 40.0f, prot, clones, false, false, false, true, aimDx, aimDy, 0, true);
     expect(same(locked1, foeA), "Auto-aim must lock onto the closest non-teammate foe.");
     const Ref locked2 = update_aim_lock(lock, stickHeld, prot, Vec3{0, 0, 0}, 0.1f, 0.0f,
                                         1.0f, 0.0f, 0.0f, 1.0f, 40.0f, prot, clones, false, false, false, true, aimDx, aimDy);

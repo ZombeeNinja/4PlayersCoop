@@ -62,6 +62,9 @@ def prepare(root, cache):
     idle_patch = root / 'patches/shvi-idle-overlay.patch'
     run(*apply, idle_patch, cwd=src / 'scripthook-vi')
     run(*apply, '--reverse', '--check', idle_patch, cwd=src / 'scripthook-vi')
+    images_patch = root / 'patches/shvi-overlay-images.patch'
+    run(*apply, images_patch, cwd=src / 'scripthook-vi')
+    run(*apply, '--reverse', '--check', images_patch, cwd=src / 'scripthook-vi')
 
     sdk = (src / 'scripthook-vi/sdk/include/shvi/shvi.h').read_bytes()
     if not all(token in sdk.splitlines() for token in

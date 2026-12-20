@@ -2,6 +2,189 @@
 
 All notable changes to 4PlayersCoop are documented here, following [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Added
+
+- **Throws fly in a real arc**: the mod moves the thrown thing along the line drawn while aiming, with bounces off walls and the ground. Before, the game's physics dropped it in front of the thrower. No aim help and no lock-on while holding something to throw.
+- **Throwing animation** (experimental, `throw_animation`): the game is asked to do the throw itself first; when nothing leaves the hand the mod throws as above, without an animation.
+- **Explosions by P2-P4 are a crime** of their own (two stars), noticed from farther away than shots.
+- **Who you would talk to** is shown over their head with the button, and so are spots to sit or lean. What is said appears as text over the speaker.
+- **Witnesses**: what P2-P4 do only brings the police if an officer sees it or a bystander who saw it gets to call it in (about 8 seconds; a message says so). A caller who goes down does not call.
+- **Fixed** the wanted level following a P2-P4 player who comes back after dying, and old bodies counting as new crimes when passing them again.
+- **Real grenades in the air** (experimental): the thing in hand is let go of and flies, bounces and goes off where it lies. A thin ring shows where it lands.
+- **Talking and using spots** (experimental): D-pad right talks to the person in front, or else sits down or leans on whatever is near.
+- **Enemy dot** (`target_dot`) in place of the aim view window: red on an enemy, white on anybody else.
+- **Fixed** missing hit markers for P2-P4: shots the game confirmed late, free aim with limited ammo, and blows.
+- **Fixed** some guns showing up as just "Weapon" in messages and the menu. Looking for guns on the ground costs less.
+- **Weapon wheel in cars**: passengers hold L1 as on foot, drivers hold D-pad right (tap for the next gun).
+- **Left stick aims around the car** for passengers, P1 included: up is ahead, down is behind. In lock-on it picks whoever is on that side.
+- **Aim view** (`aim_view`, P1 page): a small window beside the crosshair enlarges what is being aimed at; off screen it draws who is there.
+- **Smaller ammo counters** for P2-P4 under the game's own and in its style, none for P1. In a car they go away a few seconds after shooting.
+- **Removed the red aim dots from the map** (`aim_dot`). Map icons are now really taken off the map when not needed.
+- **Smoother driving with the mod's car camera**, which follows the car's real position in each frame. With everybody in one car the name tags stand still beside the map.
+- **Fixed** P2-P4 being sent to the back of a car, or the bed of a truck, when P1 waited in the passenger seat of a car nobody was driving.
+- **Fixed** a bat or other weapon just picked up being swapped for the pistol a moment later.
+- **Fixed** "break free" showing up in ordinary fist fights, and things without a name in the weapon wheel.
+- **Ladders**: P2-P4 climb the ladder they stand at with X / Square (B / Circle lets go).
+- **Fighting**: B / Circle or R2 throws a chain of blows, the third one hard. Bats, knives, hammers and the like stay in hand and hit harder. Crouched behind somebody who does not know, one blow is enough. **Fixed** punches next to a person being taken as "break free", which only shoved them.
+- **Grenades, molotovs and sticky bombs** for P2-P4: aiming draws the arc and where it lands, R2 throws, aim and B / Circle sets off sticky bombs.
+- **Bigger ammo counters**: rounds in the magazine, what is left besides, a line that runs down and a picture of the weapon.
+- **31 more weapon pictures**, such as revolver, AK, sawed-off, bat and molotov.
+- **Player icons on the map** (`player_icons`), and **fixed** the aim dot, which was there but had no picture.
+- **Smoother driving**: the follow camera keeps its distance on uneven frames, turning back behind the car no longer pushes and lets go, and name tags in cars no longer shake.
+- **Fixed** getting out of a car when the button was pressed more than once: each press started it over, and one froze the game.
+- **Fixed** the last player standing hardly hurting anybody: shots now count for whoever the crosshair is on or right next to, and the gun stays up while turning.
+- **Team pings**: mark an enemy, a spot or yourself for everybody (D-pad up; P1 holds Share/View or presses T). Auto aim goes for a marked enemy first.
+- **Second wind**: the last player standing gets a downed teammate back up by taking out 4 attackers.
+- **Kill streaks, a score card after a fight, and team stats** for the session in the new Team play menu page.
+- **Markers at the screen edge** for teammates out of view, with the distance; red when they are down.
+- **Give ammo** to the teammate next to you (D-pad down) and **catch up** to P1 after falling behind (hold D-pad left).
+- Reviving goes faster with two or three helpers.
+- **Team challenges**: some fights come with a goal for the whole team, such as 4 headshots or 2 takedowns each. Making it gives everybody full health and more ammo (`team_challenges`).
+- **Recover together**: after 6 seconds without being hurt, health comes back, all the way next to a teammate; P2-P4 alone get half (`team_heal`).
+- **Fixed two games starting at once** when Play-Coop.cmd was opened twice, which ran the PC out of memory.
+- **Fixed police never shooting at P2-P4**: officers aiming at them now fire and hit.
+- **Assists** count in the score card and the team stats.
+- **Aim help leaves bystanders alone**: the last player standing locks on to people who are after the team; anybody else only when aimed at directly.
+- **Police cars stop** near a player on foot and the officers get out, instead of driving past; with P1 down they are also sent from further off.
+- **Aim assist strength** (`aim_assist_strength`: normal, strong, max; also on the P1 page), strong by default.
+- **No more bleeding out on the ground**: a player the game leaves wounded on the ground is properly down and can be revived.
+- **Smooth camera hand-over**: going between the shared view and the last player standing glides instead of jumping, and no longer turns to somebody by itself.
+- **Free aim assist** (`aim_assist`: firing, always, off; also on the P1 page): the laser only slows down over people and drifts onto them while shooting.
+- **Fixed** automatic guns sounding like a slow semi-automatic: the game cut their fire sound off after every bullet the mod fired and kept the next ones silent, because it saw nobody holding the trigger. It now keeps running while a player fires, as in single player.
+- **Fixed** a faulting game call when a gun had to be refilled by the mod.
+- **Fixed** guns staying empty while aiming: the mod reads the real magazine and reloads when it is empty. The gun is not raised again until that is done, which used to break the reload off.
+- **Fixed** a crash right after somebody far away was shot: one of the game's own scripts asked whether they lay wounded, and the game did not check that they were fully there.
+- **Auto aim moves on by itself**: when somebody goes down or out of sight, the gun stays put for a moment and then locks onto the next one near where it points. Whoever is after the team comes first; after a fight, bystanders are left alone. Raising the gun again within 3 seconds goes by where it last pointed. Flick the right stick to choose.
+- **P1's game crosshair is hidden** while P1 aims in the shared view.
+- **Hit markers** at each player's own crosshair or laser, as a thin X: white for a hit, gold for a shot at the head, red for a kill.
+- **Guns keep their own time**: the mod now asks the gun itself whether it is ready instead of guessing its pace. The game silently drops a trigger pull that comes too early, which broke up the fire rate and the sound.
+- **Calmer free aim**: small stick pushes aim finely, a full push turns slower than before, and the laser glides between near and far things and onto people instead of jumping. `aim_speed = 100` in `coop.ini` changes the speed (25 to 300 percent).
+- **Steadier shared camera**: turning is spread evenly over uneven frames, and the view trails running players by a constant distance, so they no longer shake on screen.
+- **Fixed** stutter and a likely freeze: the check for people lying wounded failed on far-away people, hundreds of times a minute. It is now safe, and any game call that keeps failing is left alone for 10 seconds.
+- **R3 switches between auto aim and the laser**: the laser only shows in free aim. With nobody to lock onto, auto aim shows a faint crosshair instead.
+- **R3 free aim is remembered** for each player, also after a restart (`aim_P1`, `aim_P2`... in `coop.ini`).
+- **Vital spots**: shots go to the chest, then the head once the aim has been on somebody for 0.3 seconds, in lock-on and free aim, on foot and in cars. Shotguns and shots past 45 m stay on the chest. Shots at the head do 2.2 times the damage.
+- **Fire rate**: guns keep a steady pace at any frame rate, start from faster defaults, and the mod learns each gun's own speed from shots the game fires itself (saved in `coop.ini` as `fire_rate_...`).
+- **Gun damage**: about 3 pistol or rifle hits, 4 SMG hits, or one close shotgun blast for an ordinary person. `gun_damage = 100` in `coop.ini` changes it (25 to 400 percent). For P2-P4 this needs Infinite Ammo on.
+- **Aiming on foot**: locks onto people in front of you, never turns you round by itself, and skips people who are down or behind a wall. Free aim starts where you face, and shots go to whoever the laser is nearly on.
+- **Aiming from cars**: locks onto whoever is chasing or fighting you and stays there, not on passers-by. The free-aim laser turns with the car. Flick the right stick for the next target.
+- **Fixed** a crash when the world unloads after a character change was pressed several times: dropped requests are now given back to the game, and pressing again for the same character is ignored.
+- **Fixed** (likely cause) a crash when two players went for the same car seat: the one sent to another seat now gets out of the first try before being seated.
+- **Pause menu and map**: the mod stands by completely while the game is paused, its own HUD included.
+- **Fixed** (likely cause) a freeze when one player revived two at once: players now get up one at a time, about 1.5 s apart, and P2–P4 in two steps.
+- **Single-player targeting rules**: nobody can lock onto or shoot people the game itself treats as friendly (mission partners, companions), unless they attack the team. Teammates still follow the friendly fire setting.
+- **Horn for everyone**: hold L3 in any seat (`H` on keyboard).
+- If a mod tick gets stuck, the host log now says where (`a mod tick has been stuck`).
+- **Fixed** a freeze while aiming, walking or in the shared camera: lines through the world are now queued for the game's physics step instead of worked out in the middle of it.
+- **Fixed** a crash right after P1 was killed by one big hit: P1 is brought back a tick later, not while the game is still working out the hits.
+- P2–P4 cannot get out of a car while still pulling its driver out, and the host skips three more spots where the game crashed on something that had just gone (`coop event guard`).
+- **Soldiers and restricted places** go for the whole team: a wanted level that no crime explains makes everyone a target, not only who shot.
+- **Missions**: P2–P4 crimes do not call the police while one runs.
+- **Weapon text size** (`weapon_text`: normal, large, huge) for the pick-up card, car trunk and weapon wheel.
+- **Fixed** the aim dot freezing the game: the host now makes the marker, as the game's own call fails inside scripts that own nothing.
+- A game call that fails no longer freezes the game: the host gives back the script lock it left behind (`gave back the script lock`).
+- **Aim dot** (`aim_dot`): a red dot on the map where somebody in a car is aiming.
+- **Fixed** the plain pop-gun sound after a reload: a gun whose magazine was still empty was taken for one that cannot fire for real, and got stand-in bullets until it was swapped. It is now refilled and fired again.
+- **Fixed** P1 being impossible to hurt after a revive: the protection used while P1 is down could stay on.
+- **The police go for whoever did it**: with a wanted level, officers near the team target the player who committed the crime instead of P1, and are sent back when they drift to P1. When several players did something they are shared out; when the culprit is down they take who is left.
+- **P2–P4 crimes bring the police** (`clone_crimes`): shooting in public, hurting or killing bystanders and officers, and stealing occupied cars raise P1's wanted level when somebody sees it. A bystander takes a few seconds to call it in. Missions that rule out the police still do.
+- **Last-stand aim assist**: bringing the gun up snaps to whoever is nearest the crosshair and follows them until the stick takes over; after that the stick slows down over people.
+- **Fixed** exact weapons never arriving for P2–P4: the game dropped the request in silence because it named no weapon. Each give now logs whether the inventory took it, and a refused one falls back to the old loadout.
+- **Car trunks**: standing at the back of P1's car, P2–P4 can take any gun P1 owns; D-pad left/right browses, up/down jumps to the next kind, B/Circle takes one, attachments included. It is a copy, so P1 keeps the gun. (Cars hold no guns in the game: they are in P1's own storage.)
+- **Fixed** P2–P4 never getting copies of P1's guns or guns picked in the menu: the game took the request for a copy out of an inventory and dropped it.
+- **Any gun on the ground** is offered to P2–P4 (car trunks and racks too), not only models someone was seen holding. Taking one copies that very gun, attachments included.
+- **Fixed** a freeze when P2 joined: looking for guns took a handle for every object on the map and used up the game's table. Only guns get one now.
+- **Refused guns**: when the game will not add a gun to what P2–P4 carry, the whole set is handed over at once instead, the new gun included.
+- **Fist picture** redrawn.
+- **Exact weapons for P2–P4**: they now get the very gun they pick up, custom guns included, and keep the ones they had (the old way swapped it for a look-alike and threw away the rest). The host adds `coop weapons`; without it the old loadouts are used. The team arsenal hands over P1's own guns, and the Weapon menu lists every gun by kind.
+- **Weapon wheel** with many guns shows one per kind; R1 steps through that kind.
+- **Real gunshots**: P2–P4 with infinite ammo, and P1 in the shared camera, fire the gun itself instead of a spawned bullet, so each gun has its own sound and flash. A gun that will not fire this way falls back to the old bullet.
+- **Car camera re-centres** behind the car when nobody has moved a look stick for about two seconds, also when a teammate drives.
+- **Camera zoom on foot**: Share/View steps close, normal, far (`camera_zoom`, saved).
+- **Indoor camera**: wall checks start at the players, cover the sides and ceiling, and also work in buildings the game does not call interiors. With players in different rooms the camera stays with P1.
+- **Last player standing**: if P1 is down, the remaining player gets an over-the-shoulder camera and a plain crosshair, with no laser or lock-on. If P1 is the one left, the game's own aiming is untouched.
+
+- **Crash guard**: the game could crash when a character reacted to an event that had just been destroyed (two reports, same spot). That one reaction is now skipped, and the mod's commands no longer overlap the game's event handling. Logged as `coop event guard`.
+- **P1 car aim**: holding L2 as a passenger free-aims the laser with the right stick, behind included, with the same seated aim pose P2 has; R3 switches to lock-on. `car_aim = game` brings back the game's own passenger aim.
+- **P2–P4 weapon pickups**: a gun on the ground or on a body shows its picture and name; B/Circle takes it and equips it. The game only lets the mod hand out loadouts, so it is the same model when one has it, else the one for its kind. A gun from a pickup shared through P1 is given to the player who touched it too.
+- **Weapon pictures redrawn** as clean white stencils with real gun proportions.
+- **P2–P4 walk with the stick**, tap A/Cross to run, hold it to sprint (full stick used to run).
+- **Cover**: logs whether the game's cover took; if it did not, P2 goes to the spot and crouches instead.
+- **Control hints** option (P1 page of the Co-op menu, `control_hints`): hides the P2–P4 controls card and wheel tip.
+- **Weapon wheel pictures** are now real images (original art in `runtime/shvi/coop_icons`, replaceable `.tga` files); `wheel_art = off` shows names only. The overlay (`shvi_core.dll`) gained `UI_DRAW_IMAGE`.
+- **Cover search** now looks in every direction, at two heights, for anything solid within 4 m (it never found a wall before).
+
+- **P2–P4 cover**: R1/RB (Q on keyboard) takes cover at the wall, car or prop in front; aiming pops out to shoot and goes back in; R1 again or push the stick to leave.
+- **Weapon wheel pictures**: each slot shows a drawing of the weapon kind and its name; the centre shows the one being picked, large.
+- **Fixed** P2–P4 running with a stop-start "pump fake": the walk direction now turns smoothly and the walk task is only re-issued for a real change.
+- **Fixed** P1's aim from a car: uses the game's drive-by (proper aim and shooting poses, P1 draws a gun if unarmed); the laser no longer stops on our own car, so you can aim behind; shots leave from outside the car.
+
+- **P2–P4 walk directly** (`clone_walk = straight`): no path search per step, so they respond at once and walk right up to cars and walls; `path` restores the old walk.
+- **Weapon wheel**: P2–P4 hold L1 to open a wheel of their weapons, pick with the right stick, let go to equip; tap L1 still steps to the next one.
+- **Team arsenal** (`team_arsenal`): P2–P4 are given the same kinds of guns P1 carries.
+- **Controls card**: shown for 15 s when P2–P4 join; Start/Options toggles it on foot.
+- **Car camera distance**: in a shared car, Options/Share (P1: Share/View) steps the camera normal → pulled back → far; it pulls back by itself while anyone aims from the car.
+- **Fixed** P2–P4 staying up in god mode when the game left them downed instead of dead (they now go down properly, so revive and WASTED work).
+- **Indoor camera** also stops in front of doors and props, and keeps walls out from between it and each player.
+
+- **Free aim from cars**: R3 switches riders and P2–P4 drivers between lock-on and a free-aim laser; the right stick puts it anywhere, behind included (a driver's stick stops turning the camera while they aim).
+- **Off-screen target markers**: a lock-on target or laser end off screen shows as a marker on the screen edge on its side (bottom = behind).
+- **Camera follows only real look input**: the shared camera takes the game camera's turning only while its owner moves their look stick, not the game's own drift.
+- **P2–P4 walk up to things**: moving toward a car, wall or prop now goes straight up to it instead of pathing around it.
+
+- **P2–P4 drive-by at the wheel**: hold L1 to lock onto the nearest threat in any direction, R1 to shoot, while still steering.
+- **P1 passenger lock-on** (`passenger_lockon`, P1 page): riding while a teammate drives, hold aim to lock onto the nearest threat, even behind; LB/RB switch.
+- **Indoor camera**: inside buildings the Dynamic camera sits closer and moves in front of walls.
+- **Fixed** a crash when the whole team went down (P1 was killed while still in the knocked-out pose).
+
+- **P2–P4 tap to run**: one tap of A/Cross keeps the player running until the stick is let go; holding still works.
+- **P2–P4 vault and climb**: jump vaults or climbs what is in front, and is a normal jump in the open.
+- **Lone passenger takes the wheel**: P2–P4 left alone in the front passenger seat slide over to drive.
+- **Glide into the car camera**: getting in a car together blends from the shared camera to the game's car camera instead of cutting.
+- **Shared camera control is now the default** (`camera_control = shared`).
+- **Fixed** P1 could not turn the Dynamic camera right; P2–P4 never found an empty car to get into (only cars with a driver counted); P2–P4 now walk up and open the door instead of appearing in the seat.
+
+- **R3 free aim**: click R3 (P1 with Dynamic camera, or P2–P4; middle mouse for P1 on keyboard) to swap lock-on for a free-aim laser drawn in the player's colour. The right stick swings it, a line-of-sight probe stops it at the first thing hit, and shots go there, so cars and props can be shot. R3 again returns to lock-on.
+- **Crouch to revive (`revive_crouch`, default `on`)**: P2–P4 click L3 to crouch (sprint is now A / Cross only); a downed player is revived by a teammate crouching next to them for 3 s.
+
+- **Revive GUI**: a marker over each downed player shows `P1 DOWN` / `P2 DOWN`, the auto-revive countdown or a stand-close hint, and a progress bar while a teammate revives them; a banner announces when P1 is down.
+- **Revive P2–P4 by standing next to them** for 3 seconds (any mode), getting them up where they fell instead of teleporting them to P1.
+- **Downed P1 pose (`p1_down_pose`, default `on`)**: P1 is knocked out on the ground (`TASK_KNOCKED_OUT`) while down and gets up on revive.
+- **Too-far warning**: when the group spreads past 20 m from its centre (the Dynamic camera stops zooming out at 24 m), a banner and a `TOO FAR` marker name the player who strayed.
+
+### Changed
+
+- **Fresh aim targets the closest visible threat**: aiming again (P1–P4), or losing the current target, locks the closest target on screen (enemies already fighting slightly first); off-screen targets only when nothing is visible. Before, it took the target nearest the direction the player last faced.
+- **Target switching follows the screen**: switching left/right steps to the next visible target in on-screen order, instead of ordering every ped in range (including ones behind the camera), which made it skip people.
+- **Whole team down ends in WASTED**: when the last teammate died while P1 was down, P1 was stood up as if the teammates had been removed (the dead clone had not yet been moved to the bodies list that tick).
+- **No low-health heartbeat while P1 is down**: P1 (invincible while down) is held at 55% health instead of 10%.
+- **Going down in or on a vehicle**: P1 gets off a bike, scooter or a car they drive and then lies knocked out; riding with a teammate at the wheel they stay seated.
+- **Too-far warning in any camera mode**: P2–P4 are warned past 30 m from P1 (and past the Dynamic camera's framing limit), and told "can't go further" when they push the stick and stop dead more than 15 m from P1. The stop distance is logged (`blocked while moving, N m from P1`).
+- **P2–P4 punch whoever is in reach**: unarmed R2 now attacks the closest ped within 3.5 m instead of walking off after the lock-on target.
+- **P2–P4 carjacking**: a car with a driver is preferred over an empty one up to 3 m nearer, so walking up to a car in traffic targets it rather than a parked car beside it. Weapon cycling is logged (`weapon cycle owned=...`).
+- **Free-aim laser** starts at the gun muzzle and lights the spot it hits with a coloured in-world light.
+- **Free-aim laser redrawn**: a smooth glowing beam (no more blocky dashes) that brightens towards the target, ending in a round dot with a dark ring and four ticks so it reads on any background.
+- **Free-aim slows over people**: turning speed drops to about a third while the line crosses a person and eases back to normal past them.
+- **P2–P4 melee on B / Circle**: with someone within 3 m, B / Circle (and R2 while unarmed) puts the gun away and fights with fists; the gun comes back out afterwards. With nobody in reach, B / Circle still picks things up.
+- **Guns come back after a revive**: a clone that died lost its guns and could only hold fists (seen as an unnamed "Weapon"); reviving, or pressing LB / L1 with no guns, gives the loadout back. Fists are no longer counted as a gun when cycling.
+- **Crouch-revive for P1 notices GTA VI's crouch**: P1 counts as crouching when their head is well below its standing height (the game's ducking flag never fired).
+- **Vehicle button diagnostics**: every Triangle / Y press is logged with the clone's vehicle state, and a clone the game reports in a car with no car boards instead of doing nothing. "No car close enough" is shown when nothing is in reach.
+- **P2–P4 find the car next to them in busy streets**: vehicle and ped searches only read the first 256 vehicles / 128 peds in the game's lists; busy areas hold more, so a car right beside a player could be missed ("nearest=0" in the log). The lists are now sized from the game's count.
+- **P1 aiming no longer turns the shared camera**: the Dynamic camera follows how far the game camera turned each frame, and ignores P1's look stick while P1 aims (lock-on or free aim).
+- **Camera control: Shared** (P1 page in the Co-op menu, `camera_control = shared`): P2–P4's right sticks also turn the Dynamic camera while they are not aiming.
+- **Saved between sessions**: each player's story character (`character_P2` ...), the Dynamic camera on/off choice, camera control, and the P2–P4 pickup toggles.
+- **Break-free no longer uses the immediate task clear**, the call that faulted and froze the game during car entry.
+- **Revive markers for P2–P4 show when only P1 is standing**: the overlay was skipped while no teammate was alive.
+- **Freeze while a clone broke into a parked car**: cancelling a car entry used `CLEAR_PED_TASKS_IMMEDIATELY`, which faulted mid break-in and froze the game; it now uses the ordinary clear.
+- **P2–P4 parked cars start**: the clone driver now turns the engine on, and the window is no longer smashed when the doors can be unlocked.
+- **P1 revive no longer loops**: the knock-out is cleared with `CLEAR_PED_TASKS_IMMEDIATELY`, and for 3 s after a revive the game's lingering "downed" state is healed instead of starting a new knockdown.
+- **NPC aggro is load-balanced**: attackers are spread over the standing players by distance plus 10 m per attacker already on that player, so a group of enemies splits across the team instead of all staying on P1. Provoked neutral NPCs fighting within 30 m now count too. A summary (`story_probe: aggro fighters=...`) is logged every 5 s during fights.
+
+- **P1 last stand (`p1_last_stand`, default `on`)**: while any of P2–P4 is alive, P1 goes down instead of dying, so the game never shows WASTED. A downed P1 is protected (`SET_ENTITY_INVINCIBLE`) and frozen. Dynamic Camera drops P1 from the framing and follows the living players, turning itself on if it was off. The next living player (lowest slot) gets the camera look input. P1 is revived by a teammate standing within 2.5 m for 3 seconds, by **Revive P1** on the P1 menu page, or after 5 seconds with Auto revive. If the whole team goes down, P1 is released to the game's normal death flow. A fatal one-shot is caught with `RESURRECT_PED` when possible.
+- **NPC aggro sharing (`npc_aggro`, default `on`)**: every 0.5 s, NPCs that are in combat (`IS_PED_IN_COMBAT`) and hostile to the co-op group (`GET_RELATIONSHIP_BETWEEN_PEDS` dislike/hate) are pointed at the nearest living co-op player (`REGISTER_TARGET` + `TASK_COMBAT_PED`). Hysteresis and a per-NPC cooldown stop targets from flickering. `GET_CURRENT_TARGET_FOR_PED` is deliberately avoided: it faults on ordinary NPCs while holding the script lock, which freezes the game. Aggro sharing switches itself off if any of its native calls fails. NPCs aimed at a downed P1 or a dead teammate switch to someone still standing.
+
 ## [2.0.2]
 
 ### Added

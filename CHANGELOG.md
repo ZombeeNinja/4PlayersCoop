@@ -6,6 +6,10 @@ All notable changes to 4PlayersCoop are documented here, following [Keep a Chang
 
 ### Added
 
+- **Flying for P2-P4** (arcade): at the controls of a helicopter or plane, RT / R2 climbs, LT / L2 descends, the left stick flies ahead or back and turns, a full trigger goes faster. It comes on by itself for a helicopter standing on skids and for any model flown before in the session; B / Circle switches it on or off by hand (planes standing on wheels need that the first time).
+- **Bikes, scooters and bicycles for P2-P4**: riders are no longer knocked off by bumps; if the game's driving leaves the bike standing with the throttle held, the mod pushes and steers it; getting on a small vehicle that stalls beside it seats the rider after 4 s.
+- **Ammo counter**: an empty gun no longer shows a full magazine with 0 in reserve.
+- **Loot for P1**: with shared pickups on, P2-P4 now carry what they walk over (cash, jewellery, marked bills and other pickups) in a bag instead of sending it to P1 straight away, and can search bodies for cash with a tap on LB / L1. Standing at the back of a car that is standing still, a tap on LB / L1 stashes the bag in its trunk; P1 gets everything by walking to that trunk. `loot_bag = off` goes back to pickups going to P1 at once. Things gone with a holder who leaves are put back on the ground.
 - **Tap LB / L1 to pick up** the gun shown on screen (also from P1's trunk), as in the game. B / Circle is only for fighting now; with nothing on offer the tap still goes to the next weapon. The keyboard keeps E.
 - **Drop a gun**: hold LB / L1 for the weapon wheel, point at a gun and press B / Circle. It lands in front with its rounds and anybody can pick it up.
 - **Car weapon picker test**: drivers can also hold X / Square for the weapon wheel (tap for the next gun), next to D-pad right. In a car the wheel and the tap list guns only.

@@ -87,6 +87,7 @@ Toggle **Dynamic camera** in the menu or press **F6** / **Ctrl+6**. On foot, wit
 | Free aim (laser) / back to lock-on | Click R3 | Click R3 |
 | Switch targets while aiming | Flick right stick | Flick right stick |
 | Pick up the gun shown on screen (also from P1's trunk) | Tap LB | Tap L1 |
+| Search a body for cash / stash the loot bag in the trunk you stand at | Tap LB | Tap L1 |
 | Cycle weapon (nothing on offer) / weapon wheel | Tap LB / hold LB | Tap L1 / hold L1 |
 | Drop the gun picked in the weapon wheel | B while holding LB | Circle while holding L1 |
 | Punch or hit someone within reach | B, or RT without a gun | Circle, or R2 without a gun |
@@ -132,6 +133,9 @@ P2â€“P4 can switch on foot or as passengers with either camera. During a close a
 | Drive-by: lock onto nearest threat (hold) | â€” | LB | L1 |
 | Drive-by: shoot (while holding LB / L1) | â€” | RB | R1 |
 | Horn (hold; any seat) | H | Click L3 | Click L3 |
+| Flying a helicopter / plane: climb / descend | W / S | RT / LT | R2 / L2 |
+| Flying: fly ahead or back, turn | — | Left stick | Left stick |
+| Switch flight mode on / off (standing still or in the air) | — | B | Circle |
 
 P1 sounds the horn the same way (`L3`, or `H` as a passenger); at the wheel with the keyboard P1 uses the game's own horn key.
 

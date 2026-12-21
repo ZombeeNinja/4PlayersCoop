@@ -633,6 +633,23 @@ struct CloneSlot {
     Ref grabObj{}, grabPed{};
     std::uint32_t grabWeapon = 0;
     std::uint64_t grabScanMs = 0;
+    Ref lootBody{};                      // a body within reach that can be searched
+    std::uint64_t lootScanMs = 0;
+    Ref stashCar{};                      // the car whose trunk the bag can go in
+    std::uint64_t stashCarMs = 0;
+    // Flying a helicopter or plane at the wheel: the mod moves it (see fly_vehicle).
+    struct Flight {
+        bool on = false;
+        bool manual = false;             // switched with B / Circle
+        Ref veh{};
+        Vec3 vel{};
+        float pitch = 0.0f, roll = 0.0f;
+        std::uint64_t checkMs = 0;
+    } flight;
+    Ref bikeVeh{};                       // the bike (or scooter, bicycle) last set up for riding
+    bool bikeAssist = false;             // the game's driving did not move it: the mod pushes it along
+    std::uint64_t bikeStallMs = 0;
+    std::uint64_t entryStillMs = 0;      // standing still beside the vehicle being boarded since
     std::uint32_t grabLogged = 0;
     // P1's guns they do not have yet, while at the trunk of P1's car; grabWeapon is the picked one.
     Ref trunkVeh{};
@@ -5228,12 +5245,152 @@ bool drop_inventory_weapon(Ref ped, std::uint32_t weapon, int ammo) {
     return dispatched();
 }
 
+// Loot P2-P4 carry for P1: loose pickups they walk over (cash, jewellery, marked bills and the like)
+// and cash found on bodies. A bagged thing is the game's own pickup, kept hidden and frozen well under
+// whoever holds it (a teammate, or a car once stashed in its trunk). When P1 walks to that trunk the
+// pickups are put at P1's feet, so the game itself hands them over as if P1 had found them.
+struct LootHold {
+    int slot = -1;              // a teammate's bag (slotId), or
+    Ref car{};                  // a car's trunk
+    std::vector<Ref> items;
+    int cash = 0;               // from bodies: no pickup to carry, so a sum
+    Vec3 lastAt{};
+    Vec3 parkedAt{};
+    bool told = false;          // P1 was told where it is
+};
+std::vector<LootHold> g_loot;
+std::vector<std::pair<std::size_t, std::string>> g_lootNotices;   // (player, text), shown by run()
+std::vector<Ref> g_searchedBodies;
+
+LootHold* loot_bag(int slot) {
+    for (auto& h : g_loot) if (!valid(h.car) && h.slot == slot) return &h;
+    return nullptr;
+}
+LootHold* loot_stash(Ref car) {
+    for (auto& h : g_loot) if (valid(h.car) && same(h.car, car)) return &h;
+    return nullptr;
+}
+bool loot_empty(const LootHold* h) { return !h || (h->items.empty() && h->cash <= 0); }
+std::string loot_text(const LootHold& h) {
+    std::string s;
+    if (!h.items.empty()) s = std::to_string(h.items.size()) + (h.items.size() == 1 ? " item" : " items");
+    if (h.cash > 0) s += (s.empty() ? "$" : " and $") + std::to_string(h.cash);
+    return s.empty() ? "nothing" : s;
+}
+// Out of sight and out of reach: nobody walks over it 25 m down.
+void park_loot(Ref obj, Vec3 under) {
+    A::SET_ENTITY_COORDS(obj, Vec3{under.x, under.y, under.z - 25.0f}, false, false, false, false, -1.0f);
+}
+void hide_loot(Ref obj, Vec3 under) {
+    A::SET_ENTITY_VISIBLE(obj, false);
+    A::FREEZE_ENTITY_POSITION(obj, true);
+    park_loot(obj, under);
+}
+void release_loot(Ref obj, Vec3 at) {
+    if (!A::DOES_ENTITY_EXIST(obj)) return;
+    A::FREEZE_ENTITY_POSITION(obj, false);
+    A::SET_ENTITY_VISIBLE(obj, true);
+    A::SET_ENTITY_COORDS(obj, at, false, false, false, false, -1.0f);
+}
+LootHold& bag_for(int slot) {
+    if (LootHold* bag = loot_bag(slot)) return *bag;
+    g_loot.push_back({});
+    g_loot.back().slot = slot;
+    return g_loot.back();
+}
+void bag_loot(int slot, Ref obj, Vec3 cpos) {
+    LootHold* bag = &bag_for(slot);
+    hide_loot(obj, cpos);
+    bag->items.push_back(obj);
+    bag->lastAt = bag->parkedAt = cpos;
+}
+// A body P2-P4 could search: dead, not a teammate, not searched yet.
+Ref find_loot_body(Vec3 cpos, Ref player, const std::vector<CloneSlot>& clones, bool hasLooted) {
+    std::array<Ref, 128> peds{};
+    const int n = shvi::world_get_all(SHVI_ENTITY_PED, peds.data(), static_cast<int>(peds.size()));
+    Ref best{};
+    float bestD = 1.5f;
+    for (int i = 0; i < n && i < static_cast<int>(peds.size()); ++i) {
+        const Ref ped = peds[i];
+        if (!valid(ped) || same(ped, player) || !A::DOES_ENTITY_EXIST(ped) || !A::IS_ENTITY_DEAD(ped)) continue;
+        if (std::any_of(clones.begin(), clones.end(), [&](const CloneSlot& o) { return same(o.actor, ped); })) continue;
+        if (std::any_of(g_searchedBodies.begin(), g_searchedBodies.end(), [&](Ref s) { return same(s, ped); })) continue;
+        const Vec3 at = A::GET_ENTITY_COORDS(ped, true);
+        if (!finite(at) || std::fabs(at.z - cpos.z) > 1.6f) continue;
+        const float d = std::hypot(at.x - cpos.x, at.y - cpos.y);
+        if (d >= bestD) continue;
+        if (hasLooted && A::_IS_ENTITY_FULLY_LOOTED(ped)) continue;
+        bestD = d;
+        best = ped;
+    }
+    return best;
+}
+
+// Models seen flying this session: they start in flight mode next time.
+std::vector<std::uint32_t> g_flightModels;
+bool known_aircraft(std::uint32_t model) {
+    return model && std::find(g_flightModels.begin(), g_flightModels.end(), model) != g_flightModels.end();
+}
+void learn_aircraft(std::uint32_t model) {
+    if (model && !known_aircraft(model)) g_flightModels.push_back(model);
+}
+
+// Arcade flight for P2-P4 at the controls of an aircraft. The game's driving actions do nothing for a
+// helicopter or a plane, so the mod sets its speed and attitude itself: RT climbs, LT descends, the left
+// stick flies ahead or back and turns; R2 all the way (boost) goes faster. Near the ground with nothing
+// pressed it is left alone, so it can land and rest.
+void fly_vehicle(CloneSlot::Flight& f, Ref veh, float fwd, float turn, float up, bool boost, float dt) {
+    constexpr float kDeg = 3.14159265f / 180.0f;
+    const Vec3 rot = A::GET_ENTITY_ROTATION(veh, 2);
+    const float height = A::GET_ENTITY_HEIGHT_ABOVE_GROUND(veh, true);
+    if (!finite(rot)) return;
+    fwd = std::clamp(std::fabs(fwd) < 0.12f ? 0.0f : fwd, -1.0f, 1.0f);
+    turn = std::clamp(std::fabs(turn) < 0.12f ? 0.0f : turn, -1.0f, 1.0f);
+    up = std::clamp(up, -1.0f, 1.0f);
+    const bool resting = std::isfinite(height) && height < 1.6f && up <= 0.05f && fwd == 0.0f;
+    if (resting) {
+        f.vel = {};
+        f.pitch = f.roll = 0.0f;
+        return;
+    }
+    const float yaw = rot.z - turn * 75.0f * dt;
+    const float h = yaw * kDeg;
+    const float top = boost ? 55.0f : 32.0f;
+    const Vec3 want{-std::sin(h) * fwd * top, std::cos(h) * fwd * top, up * 11.0f};
+    const float k = 1.0f - std::exp(-dt * 1.6f);
+    f.vel.x += (want.x - f.vel.x) * k;
+    f.vel.y += (want.y - f.vel.y) * k;
+    f.vel.z += (want.z - f.vel.z) * (1.0f - std::exp(-dt * 3.0f));
+    f.pitch += (-fwd * 12.0f - f.pitch) * k;
+    f.roll += (turn * 18.0f - f.roll) * k;
+    A::SET_ENTITY_ROTATION(veh, Vec3{f.pitch, f.roll, yaw}, 2, true);
+    A::SET_ENTITY_VELOCITY(veh, f.vel);
+}
+
+// Riding when the game's driving actions leave a bike standing: speed it along its nose and turn it.
+void push_bike(Ref veh, float fwdSpeed, float throttle, float brake, float steer, bool bicycle, float dt) {
+    constexpr float kDeg = 3.14159265f / 180.0f;
+    const float top = bicycle ? 11.0f : 30.0f;
+    float speed = fwdSpeed;
+    if (throttle > 0.15f) speed = std::min(top * throttle, speed + (bicycle ? 3.0f : 8.0f) * throttle * dt);
+    else if (brake > 0.15f) speed = std::max(speed > 0.5f ? 0.0f : -3.0f, speed - 10.0f * brake * dt);
+    else return;
+    A::SET_VEHICLE_FORWARD_SPEED(veh, speed, false);
+    if (std::fabs(steer) > 0.12f && std::fabs(speed) > 0.5f) {
+        const Vec3 rot = A::GET_ENTITY_ROTATION(veh, 2);
+        if (!finite(rot)) return;
+        const float rate = 70.0f * std::min(1.0f, std::fabs(speed) / 6.0f) * (speed < 0.0f ? -1.0f : 1.0f);
+        A::SET_ENTITY_ROTATION(veh, Vec3{rot.x, steer * 12.0f, rot.z - steer * rate * dt}, 2, true);
+        (void)kDeg;
+    }
+}
+
 bool try_clone_ground_pickup(CloneSlot& c, Vec3 cpos, Ref player, Vec3 ppos,
                              std::vector<CloneSlot>& clones, bool shareWithTeam, std::uint64_t now,
                              bool hasPickupObjExist, bool hasIsAttached, bool hasDeleteObj,
                              bool hasSetMission, bool hasSetVisible, bool hasSetHealth,
                              bool hasGiveWpnCol, bool hasSetAmmoByType, bool hasRecAmmo, bool hasRefill,
-                             bool& outScheduleWeaponSync) {
+                             bool& outScheduleWeaponSync, bool bagLoot = false) {
     if (!hasPickupObjExist || !valid(c.actor) || !finite(cpos)) return false;
     if (now - c.lastPickupCheckMs < 250) return false;
     c.lastPickupCheckMs = now;
@@ -5269,6 +5426,23 @@ bool try_clone_ground_pickup(CloneSlot& c, Vec3 cpos, Ref player, Vec3 ppos,
         shvi::api()->log(seen);
     }
 
+    if (bagLoot && shareWithTeam) {
+        // Carried for P1: P1 gets it at the trunk it is stashed in (see LootHold).
+        for (auto& ally : clones) {
+            if (!valid(ally.actor) || !A::DOES_ENTITY_EXIST(ally.actor)) continue;
+            if (hasSetHealth) A::SET_ENTITY_HEALTH(ally.actor, 200, Ref{}, false, false);
+            grant_ammo_to_ped(ally.actor, ally.lastEquippedWeapon, hasSetAmmoByType, hasRecAmmo, hasRefill);
+        }
+        bag_loot(c.slotId, bestObj, cpos);
+        const LootHold* bag = loot_bag(c.slotId);
+        char line[128];
+        std::snprintf(line, sizeof(line), "story_probe: %s bagged pickup model=%08X (%s in the bag)", coop_menu::slot_tag(c.slotId),
+                      A::GET_ENTITY_MODEL(bestObj), bag ? loot_text(*bag).c_str() : "?");
+        shvi::api()->log(line);
+        g_lootNotices.push_back({static_cast<std::size_t>(c.slotId + 1),
+                                 "bagged it for P1 (" + (bag ? loot_text(*bag) : std::string("?")) + "), stash it in a trunk"});
+        return true;
+    }
     if (shareWithTeam && valid(player) && finite(ppos)) {
         // Move the pickup to the protagonist so the game natively awards money/health/ammo/weapons to the team
         A::SET_ENTITY_COORDS(bestObj, ppos, false, false, false, false, -1.0f);
@@ -6032,6 +6206,8 @@ private:
             const auto sample = read_ammo(slot.actor, weapon);
             if (sample.total < 0) return;
             slot.empty = sample.total == 0;
+            // The total counts the rounds in the gun too: an empty gun was still read as a full magazine.
+            if (slot.magazine > sample.total) slot.magazine = sample.total;
             slot.ammo = std::to_string(sample.total);
             slot.pool = slot.magazine >= 0 ? std::max(0, sample.total - slot.magazine) : sample.total;
         }
@@ -8012,6 +8188,15 @@ void run(void*) {
     const bool hasVehTempAction = has("TASK_VEHICLE_TEMP_ACTION");
     const bool hasSteerBias     = has("SET_VEHICLE_STEER_BIAS");
     const bool hasVehicleControlFloat = has("_0x67ECBD982B3D09A5");
+    const bool canFly = has("GET_ENTITY_ROTATION") && has("SET_ENTITY_ROTATION") && has("SET_ENTITY_VELOCITY") &&
+        has("GET_ENTITY_HEIGHT_ABOVE_GROUND");
+    const bool hasIsBoat = has("IS_THIS_MODEL_A_BOAT");
+    const bool hasOnBike = has("IS_PED_ON_ANY_BIKE");
+    const bool hasOnAllWheels = has("IS_VEHICLE_ON_ALL_WHEELS");
+    const bool hasInAir = has("IS_ENTITY_IN_AIR");
+    const bool hasModelSeats = has("GET_VEHICLE_MODEL_NUMBER_OF_SEATS");
+    const bool hasKnockOff = has("SET_PED_CAN_BE_KNOCKED_OFF_VEHICLE");
+    const bool hasForwardSpeed = has("SET_VEHICLE_FORWARD_SPEED") && has("GET_ENTITY_ROTATION") && has("SET_ENTITY_ROTATION");
     const bool hasVehFwdSpeed   = has("SET_VEHICLE_FORWARD_SPEED");
     const bool hasGetSeat       = has("GET_PED_IN_VEHICLE_SEAT");
     const bool hasSeatFree      = has("IS_VEHICLE_SEAT_FREE");
@@ -8105,6 +8290,16 @@ void run(void*) {
     const bool hasTrunkShut = has("SET_VEHICLE_DOOR_SHUT");
     const bool hasTrunkIsOpen = has("IS_VEHICLE_DOOR_FULLY_OPEN");
     std::vector<std::pair<Ref, std::uint64_t>> openedTrunks;   // trunks the mod opened, and when to shut them
+    const auto open_trunk = [&](Ref car, std::uint64_t at) {
+        const auto open = std::find_if(openedTrunks.begin(), openedTrunks.end(), [&](const auto& t) { return same(t.first, car); });
+        if (open != openedTrunks.end()) {
+            open->second = at + 4000;
+        } else if (hasTrunkOpen && !(hasTrunkIsOpen && A::IS_VEHICLE_DOOR_FULLY_OPEN(car, 5))) {
+            A::SET_VEHICLE_DOOR_OPEN(car, 5, false, false);
+            openedTrunks.push_back({car, at + 4000});
+        }
+    };
+    std::uint64_t lootTickMs = 0;
     g_exactWeapons = has("_GIVE_WEAPON_COLLECTION_TO_PED") && api->native_exists(shvi_engine_hash("VI_COOP_WEAPON_ITEM")) &&
         shvi::invoke<std::int32_t>(shvi_engine_hash("VI_COOP_WEAPON_ITEM"), std::int32_t{0}, std::uint32_t{0}) != 0;
     api->log(g_exactWeapons ? "story_probe: exact weapons ON" : "story_probe: exact weapons unavailable, using loadouts");
@@ -8415,6 +8610,12 @@ void run(void*) {
     bool borrowingEnabled = true;
     bool clonePickupsEnabled = !coop_setting_is(coopIni, "clone_pickups", "off");
     bool sharePickupsEnabled = !coop_setting_is(coopIni, "share_pickups", "off");
+    // loot_bag = on (default): with shared pickups, P2-P4 carry what they walk over and search bodies
+    // for cash, stash it in a car trunk, and P1 takes it at that trunk. off: pickups go to P1 at once.
+    const bool lootOn = !coop_setting_is(coopIni, "loot_bag", "off") &&
+        has("SET_ENTITY_COORDS") && has("SET_ENTITY_VISIBLE") && has("FREEZE_ENTITY_POSITION");
+    const bool bodyLootOn = lootOn && has("GET_PED_MONEY") && has("SET_PED_MONEY") && has("IS_ENTITY_DEAD");
+    const bool hasLooted = has("_IS_ENTITY_FULLY_LOOTED") && has("_SET_ENTITY_FULLY_LOOTED");
     bool autoProtUsesKeyboard = false;
     RespawnRecovery recovery;
     GamepadMenuPoller padMenu;
@@ -12665,6 +12866,76 @@ void run(void*) {
             }
             pendingPickupSlot = 99;
         }
+        for (auto& [who, text] : g_lootNotices) notify(who, text);
+        g_lootNotices.clear();
+        // Loot follows whoever holds it; P1 takes a stash at the trunk it is in.
+        if (!g_loot.empty() && tNow - lootTickMs >= 300) {
+            lootTickMs = tNow;
+            const bool p1OnFoot = !(hasInVeh && A::IS_PED_IN_ANY_VEHICLE(player, false, false, false));
+            const Vec3 p1At = A::GET_ENTITY_COORDS(player, true);
+            for (auto it = g_loot.begin(); it != g_loot.end();) {
+                LootHold& h = *it;
+                const std::string who = valid(h.car) ? std::string("a trunk") : std::string(coop_menu::slot_tag(h.slot));
+                Ref carrier{};
+                if (valid(h.car)) {
+                    if (A::DOES_ENTITY_EXIST(h.car)) carrier = h.car;
+                } else {
+                    for (const auto& o : clones)
+                        if (o.slotId == h.slot && valid(o.actor) && A::DOES_ENTITY_EXIST(o.actor)) carrier = o.actor;
+                }
+                if (!valid(carrier)) {
+                    for (const Ref obj : h.items) release_loot(obj, h.lastAt);
+                    char line[160];
+                    std::snprintf(line, sizeof(line), "story_probe: loot held by %s is gone with its holder: %s put back where it was%s",
+                                  who.c_str(), loot_text(h).c_str(), h.cash > 0 ? ", the cash is lost" : "");
+                    api->log(line);
+                    it = g_loot.erase(it);
+                    continue;
+                }
+                const auto before = h.items.size();
+                h.items.erase(std::remove_if(h.items.begin(), h.items.end(), [](Ref obj) { return !valid(obj) || !A::DOES_ENTITY_EXIST(obj); }),
+                              h.items.end());
+                if (h.items.size() != before) {
+                    char line[128];
+                    std::snprintf(line, sizeof(line), "story_probe: %zu loot item(s) held by %s stopped existing", before - h.items.size(), who.c_str());
+                    api->log(line);
+                }
+                const Vec3 at = A::GET_ENTITY_COORDS(carrier, true);
+                if (finite(at)) {
+                    h.lastAt = at;
+                    if (dist_sq(at, h.parkedAt) > 4.0f) {
+                        for (const Ref obj : h.items) park_loot(obj, at);
+                        h.parkedAt = at;
+                    }
+                }
+                if (valid(h.car) && p1OnFoot && finite(p1At) && at_trunk(h.car, p1At) && A::GET_ENTITY_SPEED(h.car) < 1.0f) {
+                    const std::string what = loot_text(h);
+                    float k = 0.0f;
+                    for (const Ref obj : h.items) {
+                        release_loot(obj, Vec3{p1At.x + 0.08f * k, p1At.y, p1At.z});
+                        k += 1.0f;
+                    }
+                    if (h.cash > 0 && bodyLootOn) {
+                        const std::uint32_t had = A::GET_PED_MONEY(player);
+                        A::SET_PED_MONEY(player, static_cast<std::int32_t>(had) + h.cash);
+                        const std::uint32_t got = A::GET_PED_MONEY(player);
+                        char line[128];
+                        std::snprintf(line, sizeof(line), "story_probe: P1 money %u -> %u after taking $%d from a trunk", had, got, h.cash);
+                        api->log(line);
+                    }
+                    open_trunk(h.car, tNow);
+                    notify(0, "took " + what + " from the trunk");
+                    api->log(("story_probe: P1 took " + what + " from a trunk").c_str());
+                    it = g_loot.erase(it);
+                    continue;
+                }
+                if (valid(h.car) && !h.told && finite(p1At) && finite(at) && dist_sq(p1At, at) < 12.0f * 12.0f) {
+                    h.told = true;
+                    notify(0, "loot in this car's trunk: walk to the trunk to take it");
+                }
+                ++it;
+            }
+        }
         for (auto it = openedTrunks.begin(); it != openedTrunks.end();) {
             if (tNow < it->second) { ++it; continue; }
             if (hasTrunkShut && A::DOES_ENTITY_EXIST(it->first)) A::SET_VEHICLE_DOOR_SHUT(it->first, 5, false);
@@ -12733,7 +13004,7 @@ void run(void*) {
                 if (try_clone_ground_pickup(c, cpos, player, ppos, clones, sharePickupsEnabled, tNow,
                                             hasPickupObjExist, hasIsAttached, hasDeleteObj, hasSetMission,
                                             hasSetVisible, hasSetHealth, hasGiveWpnCol, hasSetAmmoByType,
-                                            hasRecAmmo, hasRefill, scheduleSync) && scheduleSync) {
+                                            hasRecAmmo, hasRefill, scheduleSync, lootOn) && scheduleSync) {
                     pendingTeamWeaponSyncAtMs = tNow + 450;
                     pendingPickupSlot = c.slotId;
                     p1WeaponsBeforePickup = collect_ped_weapons(player, hasHasWeapon, hasGetCurWpn, hasBestWpn, hasHeldWpn);
@@ -12769,6 +13040,28 @@ void run(void*) {
                         c.trunkVeh = {};
                         c.trunkGuns.clear();
                     }
+                }
+                // Loot: a full bag goes in the trunk of a car standing still; a body within reach can be searched.
+                if (!inVeh && lootOn && clonePickupsEnabled && sharePickupsEnabled && finite(cpos) && !loot_empty(loot_bag(c.slotId))) {
+                    const bool still = valid(c.stashCar) && A::DOES_ENTITY_EXIST(c.stashCar) && at_trunk(c.stashCar, cpos);
+                    if (!still && tNow - c.stashCarMs >= 1000) {
+                        c.stashCarMs = tNow;
+                        const Ref car = find_nearest_vehicle(cpos, 6.0f);
+                        c.stashCar = valid(car) && at_trunk(car, cpos) ? car : Ref{};
+                    } else if (!still) {
+                        c.stashCar = {};
+                    }
+                    if (valid(c.stashCar) && A::GET_ENTITY_SPEED(c.stashCar) >= 1.0f) c.stashCar = {};
+                } else {
+                    c.stashCar = {};
+                }
+                if (inVeh || !bodyLootOn || !clonePickupsEnabled || !sharePickupsEnabled || c.grabWeapon || valid(c.stashCar) || !finite(cpos)) {
+                    c.lootBody = {};
+                } else if (tNow - c.lootScanMs >= 500) {
+                    c.lootScanMs = tNow;
+                    const Ref body = find_loot_body(cpos, player, clones, hasLooted);
+                    if (valid(body) && !same(body, c.lootBody)) api->log((std::string("story_probe: ") + coop_menu::slot_tag(c.slotId) + " can search a body").c_str());
+                    c.lootBody = body;
                 }
                 if (c.grabWeapon && c.grabWeapon != c.grabLogged) {
                     char msg[160];
@@ -13152,8 +13445,53 @@ void run(void*) {
                 }
                 // A tap on L1 takes the gun on offer (the screen shows it), as in the game; on the
                 // keyboard the interact key still does. B / Circle is left to fighting.
-                const bool pickPress = (std::exchange(c.l1Tap, false) && c.grabWeapon) ||
-                    (device == InputDevice::Keyboard && in.interactPressed);
+                const bool tapped = std::exchange(c.l1Tap, false) || (device == InputDevice::Keyboard && in.interactPressed);
+                const bool pickPress = tapped && (c.grabWeapon || device == InputDevice::Keyboard);
+                // Loot first: the bag into the trunk, then a body's cash.
+                if (tapped && !in.aim && valid(c.stashCar) && A::DOES_ENTITY_EXIST(c.stashCar) && !loot_empty(loot_bag(c.slotId))) {
+                    const Ref car = c.stashCar;
+                    if (!loot_stash(car)) {
+                        g_loot.push_back({});
+                        g_loot.back().car = car;
+                    }
+                    LootHold* bag = loot_bag(c.slotId);
+                    LootHold* stash = loot_stash(car);
+                    const std::string what = loot_text(*bag);
+                    stash->items.insert(stash->items.end(), bag->items.begin(), bag->items.end());
+                    stash->cash += bag->cash;
+                    stash->lastAt = bag->lastAt;
+                    stash->parkedAt = Vec3{1.0e6f, 1.0e6f, 0.0f};   // put under the car on the next round
+                    stash->told = false;
+                    const int slot = c.slotId;
+                    g_loot.erase(std::remove_if(g_loot.begin(), g_loot.end(), [&](const LootHold& h) { return !valid(h.car) && h.slot == slot; }),
+                                 g_loot.end());
+                    open_trunk(car, tNow);
+                    notify(c.slotId + 1, "stashed " + what + " in the trunk");
+                    notify(0, std::string(coop_menu::slot_tag(c.slotId)) + " stashed " + what + " in a car trunk");
+                    api->log((std::string("story_probe: ") + coop_menu::slot_tag(c.slotId) + " stashed " + what + " in a trunk").c_str());
+                    c.stashCar = {};
+                    continue;
+                }
+                if (tapped && !in.aim && !c.grabWeapon && valid(c.lootBody) && A::DOES_ENTITY_EXIST(c.lootBody)) {
+                    const Ref body = c.lootBody;
+                    std::uint32_t raw = A::GET_PED_MONEY(body);
+                    const int money = raw > 1000000u ? 0 : static_cast<int>(raw);
+                    if (money > 0) {
+                        A::SET_PED_MONEY(body, 0);
+                        bag_for(c.slotId).cash += money;
+                    }
+                    if (hasLooted) A::_SET_ENTITY_FULLY_LOOTED(body, true);
+                    g_searchedBodies.push_back(body);
+                    if (g_searchedBodies.size() > 64) g_searchedBodies.erase(g_searchedBodies.begin());
+                    const LootHold* bag = loot_bag(c.slotId);
+                    notify(c.slotId + 1, money > 0 ? "found $" + std::to_string(money) + " (bag: " + (bag ? loot_text(*bag) : std::string("?")) + ")"
+                                                   : std::string("nothing worth taking"));
+                    char line[128];
+                    std::snprintf(line, sizeof(line), "story_probe: %s searched a body: money %u", coop_menu::slot_tag(c.slotId), raw);
+                    api->log(line);
+                    c.lootBody = {};
+                    continue;
+                }
                 if (pickPress && !in.aim && c.grabWeapon && valid(c.trunkVeh) &&
                     c.trunkPick < static_cast<int>(c.trunkIds.size())) {
                     const Ref car = c.trunkVeh;
@@ -13206,7 +13544,7 @@ void run(void*) {
                     if (try_clone_ground_pickup(c, cpos, player, ppos, clones, sharePickupsEnabled, tNow,
                                                 hasPickupObjExist, hasIsAttached, hasDeleteObj, hasSetMission,
                                                 hasSetVisible, hasSetHealth, hasGiveWpnCol, hasSetAmmoByType,
-                                                hasRecAmmo, hasRefill, scheduleSync) && scheduleSync) {
+                                                hasRecAmmo, hasRefill, scheduleSync, lootOn) && scheduleSync) {
                         pendingTeamWeaponSyncAtMs = tNow + 450;
                         pendingPickupSlot = c.slotId;
                         p1WeaponsBeforePickup = collect_ped_weapons(player, hasHasWeapon, hasGetCurWpn, hasBestWpn, hasHeldWpn);
@@ -13260,6 +13598,26 @@ void run(void*) {
                 const bool conflict = exists && (seat_reserved(vehicle, c.targetSeat, playerApproach, clones, c.actor, tNow) ||
                     seatTakenByAlly || seatTakenByNonTarget || jackingAlly);
                 const bool cancel = in.vehTogglePressed || in.jumpPressed || in.aim;
+                // A bike or scooter: the walk-up can stall right beside it. Standing still next to a small
+                // vehicle for 4 s without getting on: seated directly (on the next frames, not this one).
+                if (exists && !conflict && !cancel && finite(cpos) && hasModelSeats &&
+                    A::GET_VEHICLE_MODEL_NUMBER_OF_SEATS(A::GET_ENTITY_MODEL(vehicle)) <= 2 &&
+                    !(hasIsJacking && A::IS_PED_JACKING(c.actor)) &&
+                    dist_sq(cpos, A::GET_ENTITY_COORDS(vehicle, true)) <= 2.5f * 2.5f && A::GET_ENTITY_SPEED(c.actor) < 0.3f) {
+                    if (!c.entryStillMs) {
+                        c.entryStillMs = tNow;
+                    } else if (tNow - c.entryStillMs > 4000 && seat_free(vehicle, c.targetSeat, hasSeatFree)) {
+                        const int seat = c.targetSeat;
+                        cancel_vehicle_entry(c.actor);
+                        clear_clone_veh_target(c);
+                        c.entryStillMs = 0;
+                        seat_soon(vehicle, seat);
+                        api->log("story_probe: getting on a small vehicle stalled beside it; seating directly");
+                        continue;
+                    }
+                } else {
+                    c.entryStillMs = 0;
+                }
                 if (exists && !conflict && !cancel && tNow < c.targetVehUntilMs) continue;
 
                 cancel_vehicle_entry(c.actor);
@@ -13435,9 +13793,10 @@ void run(void*) {
                         }
                         const bool npcDriverInSeat = (*seat == kDriverSeat) &&
                             driver_seat_can_carjack_npc(vehicle, player, clones, c.actor);
-                        char entryLog[128];
-                        std::snprintf(entryLog, sizeof(entryLog), "story_probe: %s boarding seat=%d allyDriver=%d npcDriver=%d",
-                                      coop_menu::slot_tag(c.slotId), *seat, int(allyHasWheel), int(npcDriverInSeat));
+                        char entryLog[160];
+                        std::snprintf(entryLog, sizeof(entryLog), "story_probe: %s boarding seat=%d allyDriver=%d npcDriver=%d model=%08X seats=%d",
+                                      coop_menu::slot_tag(c.slotId), *seat, int(allyHasWheel), int(npcDriverInSeat),
+                                      A::GET_ENTITY_MODEL(vehicle), hasModelSeats ? A::GET_VEHICLE_MODEL_NUMBER_OF_SEATS(A::GET_ENTITY_MODEL(vehicle)) : -1);
                         api->log(entryLog);
                         cancel_vehicle_entry(c.actor);
                         c.leavePendingUntilMs = 0;
@@ -13578,8 +13937,8 @@ void run(void*) {
                         c.pendingEquipUntilMs = 0;
                         set_status((tag + ": " + weapon_label(w, hasWpnGroup)).c_str());
                     }
-                } else if (!inVeh && c.grabWeapon) {
-                    c.l1Tap = true;   // a gun is on offer: the tap takes it (see the pickups)
+                } else if (!inVeh && (c.grabWeapon || valid(c.stashCar) || valid(c.lootBody))) {
+                    c.l1Tap = true;   // a gun, a body or a trunk for the bag: the tap is for that (see the pickups)
                 } else {
                     cycle_clone_weapon(c, hasGiveWpnCol, hasHasWeapon, hasSetWeapon, hasGetCurWpn,
                                        hasBestWpn, hasHeldWpn);
@@ -13714,6 +14073,67 @@ void run(void*) {
                             c.rideAiming = false;
                         }
 
+                        // Helicopters and planes: arcade flight (see fly_vehicle). On by itself for a model seen
+                        // flying, or one standing with no wheels down (skids); B / Circle switches it by hand.
+                        if (!same(c.flight.veh, veh)) {
+                            c.flight = {};
+                            c.flight.veh = veh;
+                            const std::uint32_t model = A::GET_ENTITY_MODEL(veh);
+                            const bool boat = hasIsBoat && A::IS_THIS_MODEL_A_BOAT(model);
+                            const bool bike = hasOnBike && A::IS_PED_ON_ANY_BIKE(c.actor);
+                            const bool noWheelsDown = hasOnAllWheels && !A::IS_VEHICLE_ON_ALL_WHEELS(veh) &&
+                                A::GET_ENTITY_SPEED(veh) < 1.0f && !(hasInAir && A::IS_ENTITY_IN_AIR(veh));
+                            c.flight.on = canFly && !boat && !bike && (known_aircraft(model) || noWheelsDown);
+                            const int seats = hasModelSeats ? A::GET_VEHICLE_MODEL_NUMBER_OF_SEATS(model) : -1;
+                            char line[176];
+                            std::snprintf(line, sizeof(line), "story_probe: %s at the wheel of model %08X seats=%d bike=%d boat=%d wheelsDown=%d flight=%d",
+                                          coop_menu::slot_tag(c.slotId), model, seats, int(bike), int(boat), int(!noWheelsDown), int(c.flight.on));
+                            api->log(line);
+                            if (c.flight.on) notify(c.slotId + 1, "flying: RT up, LT down, left stick to fly, B / Circle to switch off");
+                        }
+                        if (canFly && in.interactPressed && !navigating && !c.wheelOpen &&
+                            (c.flight.on || A::GET_ENTITY_SPEED(veh) < 3.0f || (hasInAir && A::IS_ENTITY_IN_AIR(veh)))) {
+                            c.flight.on = !c.flight.on;
+                            c.flight.manual = true;
+                            c.flight.vel = {};
+                            if (c.flight.on) learn_aircraft(A::GET_ENTITY_MODEL(veh));
+                            else g_flightModels.erase(std::remove(g_flightModels.begin(), g_flightModels.end(), A::GET_ENTITY_MODEL(veh)), g_flightModels.end());
+                            notify(c.slotId + 1, c.flight.on ? "flying: RT up, LT down, left stick to fly, B / Circle to switch off"
+                                                             : "flight off: driving as a car");
+                            api->log(c.flight.on ? "story_probe: flight switched on by hand" : "story_probe: flight switched off by hand");
+                        }
+                        const bool flying = c.flight.on;
+                        if (flying) {
+                            fly_vehicle(c.flight, veh, in.moveFwd, in.steer, in.throttle - in.brake, in.boost, dt);
+                            c.currentSteerBias = 0.0f;
+                        }
+                        // Bikes, scooters and bicycles: never thrown off by a bump; pushed along if the game's
+                        // driving leaves them standing.
+                        const bool onBike = !flying && hasOnBike && A::IS_PED_ON_ANY_BIKE(c.actor);
+                        if (onBike && !same(c.bikeVeh, veh)) {
+                            c.bikeVeh = veh;
+                            c.bikeAssist = false;
+                            c.bikeStallMs = 0;
+                            if (hasKnockOff) A::SET_PED_CAN_BE_KNOCKED_OFF_VEHICLE(c.actor, 1);
+                            api->log((std::string("story_probe: ") + coop_menu::slot_tag(c.slotId) + " is riding a bike").c_str());
+                        }
+                        if (onBike && !c.bikeAssist && hasForwardSpeed) {
+                            if (in.throttle > 0.3f && std::fabs(fwdSpeed) < 0.8f) {
+                                if (!c.bikeStallMs) c.bikeStallMs = tNow;
+                                else if (tNow - c.bikeStallMs > 1200) {
+                                    c.bikeAssist = true;
+                                    api->log("story_probe: the bike did not move with the throttle; the mod pushes it now");
+                                }
+                            } else {
+                                c.bikeStallMs = 0;
+                            }
+                        }
+                        if (onBike && c.bikeAssist) {
+                            const int seats = hasModelSeats ? A::GET_VEHICLE_MODEL_NUMBER_OF_SEATS(A::GET_ENTITY_MODEL(veh)) : 2;
+                            push_bike(veh, fwdSpeed, in.throttle, in.brake, in.steer, seats == 1, dt);
+                        }
+
+                        if (!flying) {
                         int action = 0;
                         if (in.handbrake) {
                             action = 6; // handbrake (sets 0x281E61A5 = 1.0f)
@@ -13773,11 +14193,14 @@ void run(void*) {
                         const float targetBias = vehicle_steer_bias(in.steer, fwdSpeed);
                         c.currentSteerBias = step_vehicle_steer(c.currentSteerBias, targetBias, dt, releasedThrottle);
                         if (hasSteerBias) A::SET_VEHICLE_STEER_BIAS(veh, c.currentSteerBias);
+                        }
                     } else {
                         c.currentSteerBias = 0.0f;
                         c.driveSpeed = {};
                         c.lastDriveAction = -1;
                         c.driveTaskVehicle = {};
+                        c.flight.veh = {};
+                        c.flight.on = false;
                         const bool inFrontPassenger = valid(veh) && hasGetSeat &&
                             same(A::GET_PED_IN_VEHICLE_SEAT(veh, kFrontPassengerSeat), c.actor);
                         const bool driverSeatOpen = inFrontPassenger &&
@@ -14876,6 +15299,18 @@ void run(void*) {
                         reticles.push_back({UiCmd::Rect, x0, y0, 0.003f, ch, accent, {}});
                         ui_text(x0 + cw * 0.5f, y0 + 0.007f, std::string(coop_menu::slot_tag(c.slotId)) + ": X / Square climbs the ladder",
                                 {255, 255, 255, 255}, 0.25f, true, shvi::ui::Align::Center);
+                    }
+                    else if (!c.wheelOpen && !c.grabWeapon && tNow >= c.toastUntilMs && (valid(c.stashCar) || valid(c.lootBody))) {
+                        const LootHold* bag = loot_bag(c.slotId);
+                        const std::string what = valid(c.stashCar) && bag ? ": tap LB / L1 to stash " + loot_text(*bag) + " in the trunk"
+                                                                          : std::string(": tap LB / L1 to search the body");
+                        const float z = weaponText == 0 ? 1.0f : (weaponText == 1 ? 1.35f : 1.7f);
+                        const float cw = 0.25f * z, ch = 0.032f * z;
+                        const float x0 = clampf(cx - cw * 0.5f, 0.01f, 0.99f - cw), y0 = 0.858f - ch;
+                        reticles.push_back({UiCmd::Rect, x0, y0, cw, ch, {12, 14, 18, 215}, {}});
+                        reticles.push_back({UiCmd::Rect, x0, y0, 0.003f, ch, accent, {}});
+                        ui_text(x0 + cw * 0.5f, y0 + 0.007f * z, std::string(coop_menu::slot_tag(c.slotId)) + what,
+                                {255, 255, 255, 255}, 0.25f * z, true, shvi::ui::Align::Center);
                     }
                     if (!c.wheelOpen && (c.grabWeapon || tNow < c.toastUntilMs)) {
                         const bool offer = c.grabWeapon != 0;

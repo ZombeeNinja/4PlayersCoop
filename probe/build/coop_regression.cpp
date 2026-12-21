@@ -2942,6 +2942,24 @@ void test_weapon_names() {
     expect(seen.size() > 200, "The whole weapon list is there.");
 }
 
+void test_loot_bookkeeping() {
+    g_loot.clear();
+    if (!loot_empty(loot_bag(0))) std::abort();
+    LootHold& bag = bag_for(0);
+    if (&bag != loot_bag(0) || loot_text(bag) != "nothing") std::abort();
+    bag.cash = 120;
+    if (loot_empty(&bag) || loot_text(bag) != "$120") std::abort();
+    bag.items.push_back(Ref{1, 2});
+    if (loot_text(bag) != "1 item and $120") std::abort();
+    bag.items.push_back(Ref{3, 4});
+    if (loot_text(bag) != "2 items and $120") std::abort();
+    if (loot_bag(1) || loot_stash(Ref{9, 9})) std::abort();
+    g_loot.push_back({});
+    g_loot.back().car = Ref{9, 9};
+    if (!loot_stash(Ref{9, 9}) || loot_bag(-1) || loot_bag(0)->cash != 120) std::abort();
+    g_loot.clear();
+}
+
 int main(int argc, char** argv) {
     shvi_api api{};
     api.size = sizeof(api);
@@ -3001,6 +3019,7 @@ int main(int argc, char** argv) {
     test_friendly_fire_menu();
     test_phone_camera();
     test_controller_shortcuts();
+    test_loot_bookkeeping();
     test_health_bars();
     test_lob_and_melee();
     test_witnesses();
